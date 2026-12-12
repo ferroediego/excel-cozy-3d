@@ -1,0 +1,1943 @@
+/* ==========================================================================
+   Excel Cozy 3D — Landscape Mobile-First Stylesheet (844x390 optimized)
+   100dvh, zero overflow, faithful Excel Desktop PT-BR + Cozy 3D HUD
+   ========================================================================== */
+
+:root {
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --excel-green: #217346;
+  --excel-green-dark: #185a36;
+  --excel-green-soft: #e2f2e9;
+  --excel-bg: #f3f3f3;
+  --excel-border: #d4d4d4;
+  --excel-border-dark: #b8b8b8;
+  --excel-text: #1f2328;
+  --excel-muted: #5a626b;
+
+  --cozy-dark: rgba(20, 24, 34, 0.78);
+  --cozy-border: rgba(255, 244, 224, 0.22);
+  --cozy-amber: #f59e0b;
+  --cozy-cream: #fff8eb;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  width: 100%;
+  height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  background: #141822;
+  color: #f8fafc;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+button {
+  font-family: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* ---------- AVISO PORTRAIT (ORIENTAÇÃO VERTICAL) ---------- */
+.portrait-guard {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(8px);
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+@media (orientation: portrait) {
+  .portrait-guard:not(.dismissed) {
+    display: flex;
+  }
+}
+
+.portrait-card {
+  max-width: 340px;
+  padding: 24px 20px;
+  border-radius: 18px;
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  text-align: center;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.45);
+}
+
+.rotate-phone-icon {
+  font-size: 2.2rem;
+  margin-bottom: 10px;
+}
+
+.portrait-card h2 {
+  font-size: 1.1rem;
+  margin-bottom: 8px;
+  color: #fff8eb;
+}
+
+.portrait-card p {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: #cbd5e1;
+  margin-bottom: 16px;
+}
+
+.portrait-dismiss-btn {
+  padding: 9px 16px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+/* ==========================================================================
+   1. QUARTO 3D COZY & HUD
+   ========================================================================== */
+.room-view {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: #1a1f2e;
+}
+
+.webgl-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.room-hud-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  padding: 8px 12px;
+  padding-top: max(8px, env(safe-area-inset-top));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.room-brand {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--cozy-dark);
+  border: 1px solid var(--cozy-border);
+  backdrop-filter: blur(8px);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--cozy-cream);
+}
+
+.brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 8px #22c55e;
+}
+
+.room-hud-actions {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-pill {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--cozy-dark);
+  border: 1px solid var(--cozy-border);
+  backdrop-filter: blur(8px);
+  color: var(--cozy-cream);
+  font-size: 0.73rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: transform 120ms ease, background 120ms ease;
+}
+
+.hud-pill:active {
+  transform: scale(0.94);
+  background: rgba(33, 115, 70, 0.85);
+}
+
+/* Mira central */
+.crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 15;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transition: transform 140ms ease, border-color 140ms ease;
+}
+
+.crosshair-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.crosshair.targeting {
+  transform: translate(-50%, -50%) scale(1.35);
+  border-color: #4ade80;
+  box-shadow: 0 0 12px rgba(74, 222, 128, 0.55);
+}
+
+.crosshair.targeting .crosshair-dot {
+  background: #4ade80;
+}
+
+/* Prompt contextual de interação */
+.interact-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1.5px solid #4ade80;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  animation: pop-up 160ms ease-out;
+}
+
+.interact-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.interact-btn {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: #217346;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  box-shadow: 0 2px 8px rgba(33, 115, 70, 0.5);
+}
+
+.interact-btn:active {
+  transform: scale(0.95);
+  background: #185a36;
+}
+
+/* Toast do quarto 3D */
+.room-toast {
+  position: absolute;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fef3c7;
+  font-size: 0.78rem;
+  font-weight: 700;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+  white-space: nowrap;
+}
+
+/* Joystick Virtual (esquerdo) */
+.joystick-zone {
+  position: absolute;
+  left: 16px;
+  bottom: 14px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  touch-action: none;
+}
+
+.joystick-base {
+  position: relative;
+  width: 94px;
+  height: 94px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.45);
+  border: 2px solid rgba(255, 248, 235, 0.32);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.joystick-knob {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgba(255, 248, 235, 0.86);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  transform: translate(0, 0);
+  pointer-events: none;
+}
+
+.joystick-hint {
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(255, 248, 235, 0.75);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+/* Área de olhar (metade direita) */
+.look-zone {
+  position: absolute;
+  top: 48px;
+  right: 0;
+  bottom: 0;
+  width: 58%;
+  z-index: 12;
+  touch-action: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 12px 14px;
+}
+
+.look-hint {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: rgba(255, 248, 235, 0.72);
+  background: rgba(15, 23, 42, 0.48);
+  padding: 4px 9px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   2. EXCEL DESKTOP PT-BR (FIEL AO DESKTOP, OTIMIZADO PARA 844x390)
+   ========================================================================== */
+.excel-view {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--excel-bg);
+  color: var(--excel-text);
+  overflow: hidden;
+}
+
+/* Barra de Título + Barra de Acesso Rápido */
+.excel-titlebar {
+  flex: 0 0 32px;
+  height: 32px;
+  padding: 0 8px;
+  background: var(--excel-green);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.qat-group {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.qat-btn {
+  width: 26px;
+  height: 24px;
+  border-radius: 4px;
+  color: #ffffff;
+  font-size: 0.9rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qat-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.qat-btn:hover,
+.qat-btn:active {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.excel-title-center {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dirty-dot {
+  color: #fde047;
+  font-weight: 900;
+  margin-left: 2px;
+}
+
+.excel-app-suffix {
+  opacity: 0.8;
+}
+
+.excel-top-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.top-tool-btn {
+  width: 26px;
+  height: 24px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-size: 0.78rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.top-tool-btn[aria-pressed="true"] {
+  background: #ffffff;
+  color: var(--excel-green-dark);
+}
+
+.stand-up-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  font-size: 0.69rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.stand-up-btn:active {
+  background: rgba(15, 23, 42, 0.58);
+}
+
+/* Popover: Opções de Exibição da Faixa de Opções */
+.ribbon-options-menu {
+  position: absolute;
+  top: 34px;
+  right: 92px;
+  z-index: 120;
+  width: 252px;
+  padding: 6px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid var(--excel-border-dark);
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.22);
+  color: var(--excel-text);
+}
+
+.popover-title {
+  font-size: 0.69rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--excel-muted);
+  padding: 4px 6px 6px;
+  border-bottom: 1px solid #ececec;
+  margin-bottom: 4px;
+}
+
+.ribbon-opt-item {
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 6px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ribbon-opt-item strong {
+  font-size: 0.76rem;
+  color: var(--excel-text);
+}
+
+.ribbon-opt-item span {
+  font-size: 0.66rem;
+  color: var(--excel-muted);
+}
+
+.ribbon-opt-item.active {
+  background: var(--excel-green-soft);
+  outline: 1.5px solid var(--excel-green);
+}
+
+/* Faixa de Opções (Ribbon) */
+.excel-ribbon {
+  flex: 0 0 auto;
+  background: #ffffff;
+  border-bottom: 1px solid var(--excel-border);
+}
+
+.ribbon-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 0 6px;
+  height: 24px;
+  background: var(--excel-green);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ribbon-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.ribbon-tab {
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 4px 4px 0 0;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+}
+
+.ribbon-tab.file-tab {
+  background: var(--excel-green-dark);
+  font-weight: 700;
+}
+
+.ribbon-tab.active {
+  background: #f3f3f3;
+  color: var(--excel-green-dark);
+  font-weight: 700;
+}
+
+.ribbon-body {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  height: 44px;
+  background: #f3f3f3;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.ribbon-body::-webkit-scrollbar {
+  display: none;
+}
+
+.excel-ribbon.tabs-only .ribbon-body {
+  display: none;
+}
+
+.ribbon-group {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-right: 7px;
+  border-right: 1px solid #d8d8d8;
+}
+
+.ribbon-group:last-child {
+  border-right: none;
+}
+
+.rb-btn {
+  height: 30px;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: #ffffff;
+  border: 1px solid #d4d4d4;
+  color: var(--excel-text);
+  font-size: 0.69rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.rb-btn:active {
+  background: var(--excel-green-soft);
+  border-color: var(--excel-green);
+}
+
+.rb-btn.is-active {
+  background: var(--excel-green-soft);
+  border-color: var(--excel-green);
+  color: var(--excel-green-dark);
+  font-weight: 800;
+}
+
+.rb-color-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+}
+
+/* Barra de Fórmulas */
+.excel-formulabar {
+  flex: 0 0 26px;
+  height: 26px;
+  padding: 2px 6px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--excel-border);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.excel-namebox {
+  min-width: 56px;
+  max-width: 110px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--excel-border);
+  border-radius: 3px;
+  background: #fafafa;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fb-mini-btn {
+  width: 22px;
+  height: 20px;
+  border-radius: 3px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #64748b;
+  border: 1px solid transparent;
+}
+
+.fb-mini-btn.ok {
+  color: var(--excel-green);
+}
+
+.fb-mini-btn:active {
+  background: #e2e8f0;
+}
+
+.fb-fx {
+  font-family: Georgia, serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: 0.8rem;
+  color: var(--excel-green);
+  padding: 0 2px;
+}
+
+.excel-formula-display {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--excel-border);
+  border-radius: 3px;
+  background: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  white-space: pre;
+  scrollbar-width: none;
+}
+
+.excel-formula-display.editing {
+  border-color: var(--excel-green);
+  box-shadow: 0 0 0 1.5px rgba(33, 115, 70, 0.25);
+}
+
+.fb-cursor {
+  display: inline-block;
+  width: 1.5px;
+  height: 12px;
+  background: var(--excel-green);
+  margin-left: 1px;
+  animation: blink 900ms steps(1) infinite;
+}
+
+.right-click-btn {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 3px;
+  background: #eef2f6;
+  border: 1px solid #cbd5e1;
+  color: #1e293b;
+  font-size: 0.65rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.right-click-btn:active {
+  background: var(--excel-green-soft);
+  border-color: var(--excel-green);
+}
+
+/* Área da Grade A-Z x 1-50 */
+.excel-sheet-stage {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
+  background: #e6e6e6;
+}
+
+.excel-grid-viewport {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  background: #ffffff;
+}
+
+.excel-zoom-layer {
+  transform-origin: top left;
+  display: inline-block;
+}
+
+.excel-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  background: #ffffff;
+}
+
+.excel-table th,
+.excel-table td {
+  border-right: 1px solid #d4d4d4;
+  border-bottom: 1px solid #d4d4d4;
+  padding: 0;
+  vertical-align: middle;
+}
+
+.excel-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  height: 22px;
+  background: #f0f0f0;
+  color: #333333;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-align: center;
+  border-bottom: 1px solid #bfbfbf;
+  cursor: pointer;
+}
+
+.excel-table .xl-corner {
+  position: sticky;
+  left: 0;
+  z-index: 8;
+  width: 34px;
+  min-width: 34px;
+}
+
+.excel-table .xl-row-hdr {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  width: 34px;
+  min-width: 34px;
+  background: #f0f0f0;
+  color: #333333;
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  font-weight: 700;
+  text-align: center;
+  border-right: 1px solid #bfbfbf;
+  cursor: pointer;
+}
+
+.excel-table .xl-col-hdr.selected,
+.excel-table .xl-row-hdr.selected {
+  background: #d3ecd9;
+  color: var(--excel-green-dark);
+}
+
+.excel-table .xl-row-hdr.selected {
+  box-shadow: inset -2px 0 0 var(--excel-green);
+}
+
+.excel-table .xl-col-hdr.selected {
+  box-shadow: inset 0 -2px 0 var(--excel-green);
+}
+
+.xl-cell {
+  position: relative;
+  width: 88px;
+  min-width: 88px;
+  background: #ffffff;
+  color: #1f2328;
+  cursor: cell;
+}
+
+.xl-cell-inner {
+  width: 100%;
+  height: 100%;
+  padding: 2px 5px;
+  display: flex;
+  align-items: center;
+  font-size: 0.72rem;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xl-cell.is-num .xl-cell-inner {
+  justify-content: flex-end;
+  font-family: var(--font-mono);
+}
+
+.xl-cell.wrap-text .xl-cell-inner {
+  white-space: pre-wrap;
+}
+
+.xl-cell.has-border {
+  box-shadow: inset 0 0 0 1px #1e293b;
+}
+
+.xl-cell.in-selection {
+  background: rgba(33, 115, 70, 0.14) !important;
+}
+
+.xl-cell.is-active {
+  box-shadow: inset 0 0 0 2px var(--excel-green) !important;
+  z-index: 2;
+}
+
+.xl-cell.is-active::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 6px;
+  height: 6px;
+  background: var(--excel-green);
+  border: 1px solid #ffffff;
+  pointer-events: none;
+}
+
+/* Workspace vazio (Arquivo -> Fechar) */
+.excel-empty-workspace {
+  position: absolute;
+  inset: 0;
+  background: #d9dde2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.empty-ws-card {
+  max-width: 360px;
+  padding: 18px 20px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #c6cbd2;
+  text-align: center;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.12);
+}
+
+.empty-ws-icon {
+  width: 38px;
+  height: 38px;
+  margin: 0 auto 8px;
+  border-radius: 8px;
+  background: var(--excel-green);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 1.2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-ws-card h3 {
+  font-size: 0.9rem;
+  margin-bottom: 5px;
+}
+
+.empty-ws-card p {
+  font-size: 0.74rem;
+  color: var(--excel-muted);
+  margin-bottom: 12px;
+  line-height: 1.38;
+}
+
+.empty-ws-btns {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* Barra de Status Inferior (Abas + Zoom) */
+.excel-statusbar {
+  flex: 0 0 26px;
+  height: 26px;
+  padding: 0 6px;
+  background: #ececec;
+  border-top: 1px solid var(--excel-border-dark);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sb-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+}
+
+.sb-mode {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--excel-muted);
+  padding-right: 6px;
+  border-right: 1px solid #cccccc;
+}
+
+.excel-sheet-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.excel-sheet-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.xl-sheet-tab {
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 0 0 4px 4px;
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: #4b5563;
+  background: #e2e2e2;
+  white-space: nowrap;
+}
+
+.xl-sheet-tab.active {
+  background: #ffffff;
+  color: var(--excel-green-dark);
+  font-weight: 800;
+  box-shadow: inset 0 -2px 0 var(--excel-green);
+}
+
+.sb-add-sheet {
+  width: 22px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1px solid #c4c4c4;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--excel-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sb-right {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sb-summary {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  color: var(--excel-muted);
+  white-space: nowrap;
+}
+
+.zoom-control {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.zoom-step-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 3px;
+  background: #ffffff;
+  border: 1px solid #c6c6c6;
+  font-weight: 800;
+  font-size: 0.78rem;
+}
+
+.zoom-slider {
+  width: 76px;
+  height: 4px;
+  accent-color: var(--excel-green);
+  cursor: pointer;
+}
+
+.zoom-value-btn {
+  min-width: 40px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #ffffff;
+  border: 1px solid #c6c6c6;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--excel-text);
+}
+
+/* ==========================================================================
+   BACKSTAGE (MENU ARQUIVO)
+   ========================================================================== */
+.backstage-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  background: #ffffff;
+}
+
+.backstage-sidebar {
+  flex: 0 0 132px;
+  background: var(--excel-green);
+  color: #ffffff;
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bs-back-btn {
+  width: 34px;
+  height: 34px;
+  margin: 0 0 10px 12px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.75);
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.bs-nav-btn {
+  width: 100%;
+  padding: 9px 16px;
+  text-align: left;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.bs-nav-btn.active,
+.bs-nav-btn:active {
+  background: var(--excel-green-dark);
+  font-weight: 800;
+}
+
+.backstage-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 14px 18px;
+  overflow-y: auto;
+  background: #f8fafc;
+}
+
+.bs-heading {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--excel-green-dark);
+  margin-bottom: 10px;
+}
+
+.bs-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.bs-search-box {
+  flex: 1 1 auto;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1.5px solid var(--excel-green);
+  display: flex;
+  align-items: center;
+  font-size: 0.78rem;
+  color: var(--excel-text);
+  cursor: pointer;
+}
+
+.bs-file-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.bs-file-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #d5dbe2;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.bs-file-card:active {
+  border-color: var(--excel-green);
+  background: var(--excel-green-soft);
+}
+
+.bs-file-badge {
+  flex: 0 0 32px;
+  height: 32px;
+  border-radius: 6px;
+  background: var(--excel-green);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bs-file-info {
+  min-width: 0;
+}
+
+.bs-file-name {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--excel-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bs-file-meta {
+  display: block;
+  font-size: 0.66rem;
+  color: var(--excel-muted);
+}
+
+/* ==========================================================================
+   MENU DE CONTEXTO, DIÁLOGOS & POST-IT DE DESAFIO
+   ========================================================================== */
+.context-menu {
+  position: fixed;
+  z-index: 150;
+  min-width: 176px;
+  padding: 4px;
+  border-radius: 7px;
+  background: #ffffff;
+  border: 1px solid #bdbdbd;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.26);
+}
+
+.ctx-item {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 4px;
+  text-align: left;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--excel-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ctx-item:hover,
+.ctx-item:active {
+  background: var(--excel-green-soft);
+  color: var(--excel-green-dark);
+}
+
+.ctx-sep {
+  height: 1px;
+  background: #e5e7eb;
+  margin: 3px 0;
+}
+
+/* Diálogo customizado do Excel (Altura / Renomear / Salvar Como / Zoom) */
+.excel-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  background: rgba(15, 23, 42, 0.42);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 26px;
+}
+
+.excel-dialog-box {
+  width: min(330px, 90vw);
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #bdbdbd;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+}
+
+.excel-dialog-header {
+  padding: 8px 12px;
+  background: var(--excel-green);
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dialog-x-btn {
+  width: 22px;
+  height: 22px;
+  font-size: 1rem;
+  color: #ffffff;
+}
+
+.excel-dialog-body {
+  padding: 10px 12px;
+}
+
+.dialog-label {
+  display: block;
+  font-size: 0.74rem;
+  font-weight: 700;
+  margin-bottom: 5px;
+  color: var(--excel-text);
+}
+
+.dialog-readonly-field {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1.5px solid var(--excel-green);
+  background: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--excel-text);
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.dialog-hint {
+  margin-top: 5px;
+  font-size: 0.67rem;
+  color: var(--excel-muted);
+}
+
+.excel-dialog-footer {
+  padding: 8px 12px;
+  background: #f3f4f6;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.excel-primary-btn,
+.excel-secondary-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 5px;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.excel-primary-btn {
+  background: var(--excel-green);
+  color: #ffffff;
+}
+
+.excel-secondary-btn {
+  background: #e5e7eb;
+  color: #1f2937;
+}
+
+/* Post-it recolhível de desafio dentro da área da planilha (nunca cobre Barra de Fórmulas) */
+.challenge-postit {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 45;
+  width: 244px;
+  max-height: 185px;
+  border-radius: 8px;
+  background: #fef9c3;
+  border: 1.5px solid #eab308;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22);
+  color: #422006;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.challenge-postit.collapsed .postit-body {
+  display: none;
+}
+
+.postit-header {
+  padding: 5px 8px;
+  background: #fde047;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.postit-title {
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.postit-header-btns {
+  display: flex;
+  gap: 3px;
+}
+
+.postit-mini-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: rgba(66, 32, 6, 0.12);
+  color: #422006;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.postit-body {
+  padding: 6px 8px;
+  overflow-y: auto;
+}
+
+.postit-steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.postit-step {
+  font-size: 0.67rem;
+  line-height: 1.28;
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.postit-step.done {
+  color: #15803d;
+  text-decoration: line-through;
+  font-weight: 700;
+}
+
+.excel-toast {
+  position: absolute;
+  top: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 185;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: #1e293b;
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 700;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   3. MOUSE HÍBRIDO (TRACKPAD VIRTUAL) + MINI-TECLADO PC RETRÁTIL
+   ========================================================================== */
+.virtual-cursor {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 260;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  transform: translate(-2px, -2px);
+}
+
+.virtual-cursor svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.trackpad-widget {
+  position: absolute;
+  right: 10px;
+  bottom: 32px;
+  z-index: 190;
+  width: 172px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #f8fafc;
+  overflow: hidden;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.42);
+}
+
+.trackpad-header {
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.66rem;
+  font-weight: 700;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.trackpad-surface {
+  height: 82px;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 0.64rem;
+  color: #94a3b8;
+  touch-action: none;
+}
+
+.trackpad-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.tp-btn {
+  height: 28px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.tp-btn:first-child {
+  border-right: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.tp-btn:active {
+  background: var(--excel-green);
+}
+
+/* Mini-Teclado QWERTY de PC Retrátil (Compacto para Landscape 844x390) */
+.pc-keyboard {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 210;
+  padding: 4px 6px max(4px, env(safe-area-inset-bottom));
+  background: rgba(15, 23, 42, 0.96);
+  border-top: 1.5px solid #334155;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.pc-kb-row {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  width: 100%;
+}
+
+.pc-key {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 27px;
+  padding: 0 2px;
+  border-radius: 4px;
+  background: #273549;
+  border: 1px solid #3c4d66;
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.pc-key:active {
+  transform: scale(0.94);
+  background: #3b4f6b;
+}
+
+.pc-key.k-fn {
+  background: #1a2436;
+  color: #cbd5e1;
+  font-size: 0.62rem;
+}
+
+.pc-key.k-op {
+  background: #153629;
+  border-color: #245743;
+  color: #4ade80;
+}
+
+.pc-key.k-mod {
+  background: #1e293b;
+  color: #93c5fd;
+  font-size: 0.62rem;
+  flex: 1.35 1 0;
+}
+
+.pc-key.k-mod.armed {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.pc-key.k-mod.locked {
+  background: #16a34a;
+  border-color: #86efac;
+  color: #ffffff;
+}
+
+.pc-key.k-wide {
+  flex: 1.5 1 0;
+}
+
+.pc-key.k-space {
+  flex: 3.2 1 0;
+}
+
+.pc-key.k-enter {
+  flex: 1.8 1 0;
+  background: #217346;
+  border-color: #34a867;
+  color: #ffffff;
+}
+
+.pc-key.k-hide {
+  flex: 1.2 1 0;
+  background: #475569;
+  color: #ffffff;
+  font-size: 0.64rem;
+}
+
+/* ==========================================================================
+   4. MODAIS COMPARTILHADOS: ÁUDIO, CADERNO DE ATALHOS & BLOQUINHO
+   ========================================================================== */
+.audio-popover {
+  position: fixed;
+  top: 44px;
+  right: 12px;
+  z-index: 280;
+  width: 248px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.audio-popover .popover-title {
+  color: #94a3b8;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.audio-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.audio-vol-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.7rem;
+  color: #cbd5e1;
+}
+
+#bgm-volume-slider {
+  width: 100%;
+  accent-color: #22c55e;
+}
+
+.audio-file-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audio-pick-btn {
+  height: 28px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.audio-track-name {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  color: #94a3b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Modal base */
+.cozy-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.cozy-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.68);
+  backdrop-filter: blur(4px);
+}
+
+/* Caderno de Atalhos */
+.notebook-sheet {
+  position: relative;
+  z-index: 2;
+  width: min(680px, 94vw);
+  max-height: 88dvh;
+  border-radius: 14px;
+  background: #fffdf7;
+  color: #1f2937;
+  border: 2px solid #d6cbb8;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.notebook-spiral {
+  height: 10px;
+  background: repeating-linear-gradient(90deg, #334155 0 8px, transparent 8px 22px);
+  background-color: #e7dfd0;
+}
+
+.notebook-header,
+.notepad-header {
+  padding: 10px 14px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  border-bottom: 1px solid #e5dccb;
+}
+
+.notebook-kicker,
+.notepad-kicker {
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--excel-green);
+}
+
+.notebook-header h2,
+.notepad-header h2 {
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.cozy-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.08);
+  color: #1f2937;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.notebook-tabs {
+  display: flex;
+  gap: 5px;
+  padding: 7px 14px;
+  background: #f5efe2;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nb-tab {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #d6cbb8;
+  color: #475569;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.nb-tab.active {
+  background: var(--excel-green);
+  border-color: var(--excel-green);
+  color: #ffffff;
+}
+
+.notebook-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 10px 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 7px;
+  background-image: repeating-linear-gradient(transparent 0 27px, rgba(59, 130, 246, 0.08) 27px 28px);
+}
+
+.shortcut-row {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid #e5dccb;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.shortcut-keys {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  font-weight: 800;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: #e2f2e9;
+  color: var(--excel-green-dark);
+  border: 1px solid #a7d9be;
+}
+
+.shortcut-desc {
+  font-size: 0.72rem;
+  color: #334155;
+  text-align: right;
+  line-height: 1.25;
+}
+
+/* Bloquinho de Desafios */
+.notepad-sheet {
+  position: relative;
+  z-index: 2;
+  width: min(720px, 94vw);
+  max-height: 90dvh;
+  border-radius: 14px;
+  background: #fefce8;
+  color: #422006;
+  border: 2px solid #eab308;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.notepad-top-strip {
+  height: 10px;
+  background: #eab308;
+}
+
+.notepad-cards {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 10px 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.challenge-card {
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1.5px solid #fde047;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.challenge-card.completed {
+  border-color: #22c55e;
+  background: #f0fdf4;
+}
+
+.challenge-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.challenge-badge {
+  font-size: 0.64rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #fef08a;
+  color: #854d0e;
+}
+
+.challenge-card.completed .challenge-badge {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.challenge-card h3 {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #1f2937;
+}
+
+.challenge-card ul {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 auto;
+}
+
+.challenge-card li {
+  font-size: 0.68rem;
+  color: #475569;
+  line-height: 1.25;
+}
+
+.challenge-card li.done {
+  color: #15803d;
+  font-weight: 700;
+}
+
+.notepad-footer {
+  padding: 8px 14px;
+  background: #fef9c3;
+  border-top: 1px solid #fde047;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.danger-text-btn {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #dc2626;
+  padding: 4px 8px;
+}
+
+@keyframes blink {
+  0%, 50% { opacity: 1; }
+  50.01%, 100% { opacity: 0; }
+}
+
+@keyframes pop-up {
+  from { opacity: 0; transform: translate(-50%, 6px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}

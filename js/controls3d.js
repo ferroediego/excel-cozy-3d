@@ -1,0 +1,297 @@
+/**
+ * controls3d.js — Movimentação 1ª Pessoa Mobile (Joystick Virtual + Arrastar Câmera + Raycast)
+ * Suporte completo a multi-touch (andar e girar câmera ao mesmo tempo) e fallback WASD em desktop.
+ */
+
+import * as THREE from 'three';
+
+const INTERACT_LABELS = {
+  pc: 'Computador · Abrir Excel',
+  coffee: 'Xícara de Café · Tomar gole',
+  notebook: 'Caderno de Atalhos',
+  challenges: 'Bloquinho de Desafios'
+};
+
+export class FirstPersonControls3D {
+  constructor({ camera, interactables, colliders, onInteract }) {
+    this.camera = camera;
+    this.interactables = interactables;
+    this.colliders = colliders;
+    this.onInteract = onInteract;
+
+    this.enabled = true;
+    this.yaw = 0;
+    this.pitch = -0.16;
+    this.eyeHeight = 1.54;
+    this.moveSpeed = 2.35;
+
+    // Estado joystick
+    this.joyPointerId = null;
+    this.joyVec = { x: 0, y: 0 };
+
+    // Estado arrastar câmera
+    this.lookPointerId = null;
+    this.lastLook = { x: 0, y: 0 };
+
+    // Teclas opcionais desktop
+    this.keys = new Set();
+
+    // Raycast central
+    this.raycaster = new THREE.Raycaster();
+    this.raycaster.far = 4.2;
+    this.centerNdc = new THREE.Vector2(0, 0);
+    this.currentTargetId = null;
+
+    // Animação aconchegante de beber café
+    this.sipTimer = 0;
+    this.sipDuration = 0.9;
+
+    this.dom = {
+      joyZone: document.getElementById('joystick-zone'),
+      joyBase: document.getElementById('joystick-base'),
+      joyKnob: document.getElementById('joystick-knob'),
+      lookZone: document.getElementById('look-zone'),
+      crosshair: document.getElementById('crosshair'),
+      interactPrompt: document.getElementById('interact-prompt'),
+      interactLabel: document.getElementById('interact-label'),
+      btnInteract: document.getElementById('btn-interact')
+    };
+
+    this.camera.rotation.order = 'YXZ';
+    this.applyCameraRotation();
+    this.bindEvents();
+  }
+
+  setEnabled(flag) {
+    this.enabled = Boolean(flag);
+    if (!this.enabled) {
+      this.joyPointerId = null;
+      this.lookPointerId = null;
+      this.joyVec = { x: 0, y: 0 };
+      this.keys.clear();
+      this.resetJoystickVisual();
+    }
+  }
+
+  triggerSipAnimation() {
+    this.sipTimer = this.sipDuration;
+  }
+
+  /** Direciona suavemente a mira para um ponto no mundo (útil para testes/acessibilidade) */
+  lookAtWorldPoint(x, y, z) {
+    const dx = x - this.camera.position.x;
+    const dy = y - this.camera.position.y;
+    const dz = z - this.camera.position.z;
+    const horiz = Math.hypot(dx, dz) || 0.0001;
+    this.yaw = Math.atan2(-dx, -dz);
+    this.pitch = Math.max(-0.9, Math.min(0.85, Math.atan2(dy, horiz)));
+    this.applyCameraRotation();
+    this.updateRaycast();
+  }
+
+  bindEvents() {
+    const { joyZone, joyBase, lookZone, btnInteract } = this.dom;
+
+    // 1) Joystick Virtual (multi-touch via pointerId)
+    joyZone?.addEventListener('pointerdown', (e) => {
+      if (!this.enabled || this.joyPointerId !== null) return;
+      this.joyPointerId = e.pointerId;
+      joyZone.setPointerCapture?.(e.pointerId);
+      this.updateJoystickFromEvent(e, joyBase);
+    });
+
+    joyZone?.addEventListener('pointermove', (e) => {
+      if (!this.enabled || e.pointerId !== this.joyPointerId) return;
+      this.updateJoystickFromEvent(e, joyBase);
+    });
+
+    const endJoy = (e) => {
+      if (e.pointerId !== this.joyPointerId) return;
+      this.joyPointerId = null;
+      this.joyVec = { x: 0, y: 0 };
+      this.resetJoystickVisual();
+    };
+    joyZone?.addEventListener('pointerup', endJoy);
+    joyZone?.addEventListener('pointercancel', endJoy);
+
+    // 2) Arrastar Câmera (metade direita)
+    lookZone?.addEventListener('pointerdown', (e) => {
+      if (!this.enabled || this.lookPointerId !== null) return;
+      this.lookPointerId = e.pointerId;
+      this.lastLook = { x: e.clientX, y: e.clientY };
+      lookZone.setPointerCapture?.(e.pointerId);
+    });
+
+    lookZone?.addEventListener('pointermove', (e) => {
+      if (!this.enabled || e.pointerId !== this.lookPointerId) return;
+      const dx = e.clientX - this.lastLook.x;
+      const dy = e.clientY - this.lastLook.y;
+      this.lastLook = { x: e.clientX, y: e.clientY };
+
+      const sensitivity = 0.0052;
+      this.yaw -= dx * sensitivity;
+      this.pitch = Math.max(-0.88, Math.min(0.82, this.pitch - dy * sensitivity));
+      this.applyCameraRotation();
+    });
+
+    const endLook = (e) => {
+      if (e.pointerId !== this.lookPointerId) return;
+      this.lookPointerId = null;
+    };
+    lookZone?.addEventListener('pointerup', endLook);
+    lookZone?.addEventListener('pointercancel', endLook);
+
+    // 3) Botão Interagir
+    btnInteract?.addEventListener('click', () => {
+      if (!this.enabled || !this.currentTargetId) return;
+      this.onInteract?.(this.currentTargetId);
+    });
+
+    // 4) Fallback Desktop (WASD + E) apenas quando no quarto 3D
+    window.addEventListener('keydown', (e) => {
+      if (!this.enabled) return;
+      const k = e.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+        this.keys.add(k);
+      } else if (k === 'e' && this.currentTargetId) {
+        this.onInteract?.(this.currentTargetId);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.key.toLowerCase());
+    });
+  }
+
+  updateJoystickFromEvent(e, baseEl) {
+    if (!baseEl) return;
+    const rect = baseEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.36;
+
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+
+    this.joyVec = { x: dx / maxR, y: dy / maxR };
+    if (this.dom.joyKnob) {
+      this.dom.joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    }
+  }
+
+  resetJoystickVisual() {
+    if (this.dom.joyKnob) {
+      this.dom.joyKnob.style.transform = 'translate(0px, 0px)';
+    }
+  }
+
+  applyCameraRotation(extraPitch = 0, extraRoll = 0) {
+    this.camera.rotation.y = this.yaw;
+    this.camera.rotation.x = this.pitch + extraPitch;
+    this.camera.rotation.z = extraRoll;
+  }
+
+  update(dt) {
+    if (!this.enabled) return;
+
+    // Movimento combinado (joystick + WASD)
+    let moveX = this.joyVec.x;
+    let moveZ = this.joyVec.y;
+    if (this.keys.has('w') || this.keys.has('arrowup')) moveZ -= 1;
+    if (this.keys.has('s') || this.keys.has('arrowdown')) moveZ += 1;
+    if (this.keys.has('a') || this.keys.has('arrowleft')) moveX -= 1;
+    if (this.keys.has('d') || this.keys.has('arrowright')) moveX += 1;
+
+    const len = Math.hypot(moveX, moveZ);
+    if (len > 0.08) {
+      const norm = Math.min(1, len);
+      const nx = (moveX / len) * norm;
+      const nz = (moveZ / len) * norm;
+
+      const sinY = Math.sin(this.yaw);
+      const cosY = Math.cos(this.yaw);
+
+      // Frente da câmera em Three.js é (-sinY, -cosY)
+      const worldDx = (nx * cosY + nz * sinY) * this.moveSpeed * dt;
+      const worldDz = (-nx * sinY + nz * cosY) * this.moveSpeed * dt;
+
+      const nextX = this.camera.position.x + worldDx;
+      const nextZ = this.camera.position.z + worldDz;
+
+      if (!this.collides(nextX, this.camera.position.z)) {
+        this.camera.position.x = nextX;
+      }
+      if (!this.collides(this.camera.position.x, nextZ)) {
+        this.camera.position.z = nextZ;
+      }
+    }
+
+    // Animação suave de tomar café
+    if (this.sipTimer > 0) {
+      this.sipTimer = Math.max(0, this.sipTimer - dt);
+      const t = 1 - this.sipTimer / this.sipDuration;
+      const wave = Math.sin(t * Math.PI);
+      this.camera.position.y = this.eyeHeight - wave * 0.08;
+      this.applyCameraRotation(-wave * 0.14, wave * 0.05);
+    } else {
+      this.camera.position.y = this.eyeHeight;
+      this.applyCameraRotation();
+    }
+
+    this.updateRaycast();
+  }
+
+  collides(x, z) {
+    // Limites internos do quarto
+    if (x < -3.1 || x > 3.1 || z < -2.65 || z > 2.65) return true;
+    const r = 0.34;
+    for (const box of this.colliders) {
+      if (x + r > box.minX && x - r < box.maxX && z + r > box.minZ && z - r < box.maxZ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  updateRaycast() {
+    this.raycaster.setFromCamera(this.centerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.interactables, true);
+
+    let foundId = null;
+    for (const hit of hits) {
+      let obj = hit.object;
+      while (obj) {
+        if (obj.userData?.interactId) {
+          foundId = obj.userData.interactId;
+          break;
+        }
+        obj = obj.parent;
+      }
+      if (foundId) break;
+    }
+
+    if (foundId !== this.currentTargetId) {
+      this.currentTargetId = foundId;
+      this.syncInteractUi();
+    }
+  }
+
+  syncInteractUi() {
+    const { crosshair, interactPrompt, interactLabel } = this.dom;
+    if (this.currentTargetId) {
+      crosshair?.classList.add('targeting');
+      if (interactLabel) {
+        interactLabel.textContent = INTERACT_LABELS[this.currentTargetId] || 'Objeto';
+      }
+      interactPrompt?.classList.remove('hidden');
+    } else {
+      crosshair?.classList.remove('targeting');
+      interactPrompt?.classList.add('hidden');
+    }
+  }
+}

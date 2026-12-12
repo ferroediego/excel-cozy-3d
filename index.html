@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1e293b" />
+  <meta name="description" content="Excel Cozy 3D — Jogo 3D interativo em primeira pessoa em um quarto aconchegante com Excel Desktop PT-BR funcional para celular horizontal." />
+  <title>Excel Cozy 3D — Quarto & Excel Desktop PT-BR</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23217346'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='Arial,sans-serif' font-weight='800' font-size='34' fill='white'%3EX%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- AVISO AMIGÁVEL SE O CELULAR ESTIVER NA VERTICAL -->
+  <div id="portrait-guard" class="portrait-guard" role="dialog" aria-label="Orientação recomendada">
+    <div class="portrait-card">
+      <div class="rotate-phone-icon" aria-hidden="true">📱↻</div>
+      <h2>Gire o celular para a horizontal</h2>
+      <p>O <strong>Excel Cozy 3D</strong> foi projetado para jogar em modo paisagem (<em>landscape</em>), garantindo a melhor visão do quarto 3D e do Excel Desktop.</p>
+      <button type="button" id="btn-dismiss-portrait" class="portrait-dismiss-btn">Continuar mesmo assim</button>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       CAMADA 1: QUARTO 3D COZY (1ª PESSOA MOBILE LANDSCAPE)
+       ====================================================================== -->
+  <div id="room-view" class="room-view">
+    <canvas id="webgl-canvas" class="webgl-canvas" aria-label="Quarto 3D interativo"></canvas>
+
+    <!-- HUD Superior do Quarto 3D -->
+    <header class="room-hud-top">
+      <div class="room-brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>Quarto Cozy · Excel 3D</span>
+      </div>
+      <div class="room-hud-actions">
+        <button type="button" id="btn-day-night" class="hud-pill" title="Alternar Dia e Noite">
+          <span id="day-night-icon">☀️</span>
+          <span id="day-night-label">Dia</span>
+        </button>
+        <button type="button" id="btn-audio-popover" class="hud-pill" title="Música e Volume">
+          <span id="hud-audio-icon">🎵</span>
+          <span>Música</span>
+        </button>
+        <button type="button" id="btn-hud-book" class="hud-pill" title="Caderno de Atalhos">
+          <span>📖</span>
+          <span>Atalhos</span>
+        </button>
+        <button type="button" id="btn-hud-challenges" class="hud-pill" title="Bloquinho de Desafios">
+          <span>📋</span>
+          <span>Desafios</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Mira discreta no centro -->
+    <div id="crosshair" class="crosshair" aria-hidden="true">
+      <span class="crosshair-dot"></span>
+    </div>
+
+    <!-- Prompt Contextual de Interação ao mirar objeto -->
+    <div id="interact-prompt" class="interact-prompt hidden">
+      <span id="interact-label" class="interact-label">Computador</span>
+      <button type="button" id="btn-interact" class="interact-btn">Interagir</button>
+    </div>
+
+    <!-- Toast aconchegante (café / ciclo dia-noite / dicas) -->
+    <div id="room-toast" class="room-toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Joystick Virtual (canto inferior esquerdo) -->
+    <div id="joystick-zone" class="joystick-zone" aria-label="Joystick de movimentação">
+      <div id="joystick-base" class="joystick-base">
+        <div id="joystick-knob" class="joystick-knob"></div>
+      </div>
+      <span class="joystick-hint">Mover</span>
+    </div>
+
+    <!-- Área de arraste da câmera (metade direita) -->
+    <div id="look-zone" class="look-zone" aria-label="Arraste para olhar ao redor">
+      <span class="look-hint">Arraste para olhar · Mire nos objetos da mesa</span>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       CAMADA 2: EXCEL DESKTOP PT-BR (FULLSCREEN · WEBGL 3D PAUSADO)
+       ====================================================================== -->
+  <div id="excel-view" class="excel-view hidden" aria-label="Microsoft Excel Desktop PT-BR">
+    <!-- Barra de Título + Barra de Acesso Rápido -->
+    <header class="excel-titlebar">
+      <div class="qat-group" aria-label="Barra de Ferramentas de Acesso Rápido">
+        <button type="button" id="qat-save" class="qat-btn" title="Salvar (Ctrl+B)" aria-label="Salvar pasta de trabalho">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5V3Zm2 2v5h8V5H7Zm1 14h8v-5H8v5Z" fill="currentColor"/></svg>
+        </button>
+        <button type="button" id="qat-undo" class="qat-btn" title="Desfazer (Ctrl+Z)" aria-label="Desfazer">↶</button>
+        <button type="button" id="qat-redo" class="qat-btn" title="Refazer (Ctrl+Y)" aria-label="Refazer">↷</button>
+      </div>
+
+      <div class="excel-title-center">
+        <span id="excel-filename" class="excel-filename">Pasta1.xlsx</span>
+        <span id="excel-dirty-dot" class="dirty-dot hidden" title="Alterações não salvas">•</span>
+        <span class="excel-app-suffix"> — Excel</span>
+      </div>
+
+      <div class="excel-top-tools">
+        <button type="button" id="btn-ribbon-options" class="top-tool-btn" title="Opções de Exibição da Faixa de Opções" aria-label="Opções de Exibição da Faixa de Opções">⌤</button>
+        <button type="button" id="btn-pc-audio" class="top-tool-btn" title="Música e Volume">🎵</button>
+        <button type="button" id="btn-pc-book" class="top-tool-btn" title="Caderno de Atalhos">📖</button>
+        <button type="button" id="btn-pc-challenges" class="top-tool-btn" title="Bloquinho de Desafios">📋</button>
+        <button type="button" id="btn-toggle-trackpad" class="top-tool-btn" title="Modo Trackpad Virtual" aria-pressed="false">🖱️</button>
+        <button type="button" id="btn-toggle-keyboard" class="top-tool-btn" title="Abrir/Fechar Mini-Teclado PC" aria-pressed="false">⌨️</button>
+        <button type="button" id="btn-stand-up" class="stand-up-btn" title="Levantar do PC e voltar ao quarto 3D">Levantar do PC</button>
+      </div>
+    </header>
+
+    <!-- Popover: Opções de Exibição da Faixa de Opções -->
+    <div id="ribbon-options-menu" class="ribbon-options-menu hidden" role="menu" aria-label="Opções de Exibição da Faixa de Opções">
+      <div class="popover-title">Opções de Exibição da Faixa de Opções</div>
+      <button type="button" class="ribbon-opt-item active" data-ribbon-mode="full" role="menuitem">
+        <strong>Mostrar guias e comandos</strong>
+        <span>Exibe a faixa de opções completa com todos os botões.</span>
+      </button>
+      <button type="button" class="ribbon-opt-item" data-ribbon-mode="tabs-only" role="menuitem">
+        <strong>Exibir somente as guias</strong>
+        <span>Oculta os comandos para maximizar a área da planilha.</span>
+      </button>
+    </div>
+
+    <!-- Faixa de Opções (Ribbon) -->
+    <nav class="excel-ribbon" id="excel-ribbon" aria-label="Faixa de Opções do Excel">
+      <div class="ribbon-tabs" role="tablist">
+        <button type="button" class="ribbon-tab file-tab" data-tab="arquivo">Arquivo</button>
+        <button type="button" class="ribbon-tab active" data-tab="inicio" role="tab" aria-selected="true">Página Inicial</button>
+        <button type="button" class="ribbon-tab" data-tab="inserir" role="tab">Inserir</button>
+        <button type="button" class="ribbon-tab" data-tab="layout" role="tab">Layout da Página</button>
+        <button type="button" class="ribbon-tab" data-tab="formulas" role="tab">Fórmulas</button>
+        <button type="button" class="ribbon-tab" data-tab="exibir" role="tab">Exibir</button>
+      </div>
+      <div class="ribbon-body" id="ribbon-body"></div>
+    </nav>
+
+    <!-- Barra de Fórmulas (100% readonly, gerenciada via estado) -->
+    <div class="excel-formulabar" aria-label="Barra de fórmulas">
+      <div id="excel-namebox" class="excel-namebox" title="Caixa de Nomes">A1</div>
+      <button type="button" id="btn-formula-cancel" class="fb-mini-btn" title="Cancelar (ESC)">✕</button>
+      <button type="button" id="btn-formula-commit" class="fb-mini-btn ok" title="Confirmar (Enter)">✓</button>
+      <span class="fb-fx" aria-hidden="true">fx</span>
+      <div id="excel-formula-display" class="excel-formula-display" role="textbox" aria-readonly="true" tabindex="0">
+        <span id="excel-formula-text"></span><span id="excel-formula-cursor" class="fb-cursor hidden"></span>
+      </div>
+      <button type="button" id="btn-right-click" class="right-click-btn" title="Abrir menu de Clique Direito na seleção atual">Clique Direito ▾</button>
+    </div>
+
+    <!-- Área Principal da Planilha (ou estado fechado) -->
+    <main class="excel-sheet-stage" id="excel-sheet-stage">
+      <div id="excel-grid-viewport" class="excel-grid-viewport">
+        <div id="excel-zoom-layer" class="excel-zoom-layer">
+          <table id="excel-table" class="excel-table" role="grid" aria-label="Planilha Excel A até Z, linhas 1 até 50">
+            <thead id="excel-thead"></thead>
+            <tbody id="excel-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Estado quando a pasta de trabalho foi fechada (Arquivo -> Fechar) -->
+      <div id="excel-empty-workspace" class="excel-empty-workspace hidden">
+        <div class="empty-ws-card">
+          <div class="empty-ws-icon">X</div>
+          <h3>Nenhuma pasta de trabalho aberta</h3>
+          <p>Use <strong>Arquivo → Abrir</strong> para abrir <code>Exerc_Basico_2016</code> ou <strong>Arquivo → Novo</strong> para criar uma nova planilha.</p>
+          <div class="empty-ws-btns">
+            <button type="button" id="btn-empty-open" class="excel-primary-btn">Abrir Arquivo</button>
+            <button type="button" id="btn-empty-new" class="excel-secondary-btn">Nova Pasta</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- POST-IT RECOLHÍVEL DO DESAFIO ATIVO (SEMPRE ABAIXO DA BARRA DE FÓRMULAS) -->
+      <aside id="challenge-postit" class="challenge-postit hidden" aria-label="Checklist do desafio ativo">
+        <div class="postit-header">
+          <span id="postit-title" class="postit-title">Desafio 1</span>
+          <div class="postit-header-btns">
+            <button type="button" id="btn-postit-collapse" class="postit-mini-btn" title="Recolher/Expandir">▾</button>
+            <button type="button" id="btn-postit-close" class="postit-mini-btn" title="Modo Livre">×</button>
+          </div>
+        </div>
+        <div id="postit-body" class="postit-body">
+          <ul id="postit-steps" class="postit-steps"></ul>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Barra de Status Inferior (Abas de Planilha + Controle de Zoom) -->
+    <footer class="excel-statusbar" aria-label="Barra de status, planilhas e zoom">
+      <div class="sb-left">
+        <span id="excel-status-mode" class="sb-mode">Pronto</span>
+        <div id="excel-sheet-tabs" class="excel-sheet-tabs" role="tablist"></div>
+        <button type="button" id="btn-excel-add-sheet" class="sb-add-sheet" title="Inserir nova planilha">+</button>
+      </div>
+      <div class="sb-right">
+        <span id="excel-selection-summary" class="sb-summary"></span>
+        <div class="zoom-control" aria-label="Controle de Zoom">
+          <button type="button" id="btn-zoom-out" class="zoom-step-btn" title="Diminuir zoom">−</button>
+          <input type="range" id="zoom-slider" class="zoom-slider" min="50" max="200" step="5" value="100" aria-label="Nível de zoom" />
+          <button type="button" id="btn-zoom-in" class="zoom-step-btn" title="Aumentar zoom">+</button>
+          <button type="button" id="btn-zoom-value" class="zoom-value-btn" title="Clique para definir zoom exato (ex.: 100%)">100%</button>
+        </div>
+      </div>
+    </footer>
+
+    <!-- BACKSTAGE: MENU ARQUIVO -->
+    <div id="backstage-overlay" class="backstage-overlay hidden" role="dialog" aria-modal="true" aria-label="Menu Arquivo">
+      <aside class="backstage-sidebar">
+        <button type="button" id="btn-backstage-back" class="bs-back-btn" title="Voltar à planilha">←</button>
+        <button type="button" class="bs-nav-btn active" data-bs-pane="abrir">Abrir</button>
+        <button type="button" class="bs-nav-btn" data-bs-pane="novo">Novo</button>
+        <button type="button" class="bs-nav-btn" data-bs-action="salvar">Salvar</button>
+        <button type="button" class="bs-nav-btn" data-bs-action="salvar-como">Salvar Como</button>
+        <button type="button" class="bs-nav-btn" data-bs-action="fechar">Fechar</button>
+      </aside>
+      <section class="backstage-content" id="backstage-content"></section>
+    </div>
+
+    <!-- MENU DE CONTEXTO (CLIQUE DIREITO) -->
+    <div id="context-menu" class="context-menu hidden" role="menu"></div>
+
+    <!-- DIÁLOGO INTERNO DO EXCEL (ALTURA DA LINHA / RENOMEAR / SALVAR COMO / ZOOM — SEM TECLADO NATIVO) -->
+    <div id="excel-dialog" class="excel-dialog-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="excel-dialog-box">
+        <div class="excel-dialog-header">
+          <span id="excel-dialog-title">Caixa de Diálogo</span>
+          <button type="button" id="excel-dialog-close" class="dialog-x-btn" aria-label="Fechar">×</button>
+        </div>
+        <div class="excel-dialog-body">
+          <label id="excel-dialog-label" class="dialog-label">Valor:</label>
+          <div id="excel-dialog-field" class="dialog-readonly-field" role="textbox" aria-readonly="true">
+            <span id="excel-dialog-value"></span><span class="fb-cursor"></span>
+          </div>
+          <p id="excel-dialog-hint" class="dialog-hint"></p>
+        </div>
+        <div class="excel-dialog-footer">
+          <button type="button" id="excel-dialog-cancel" class="excel-secondary-btn">Cancelar</button>
+          <button type="button" id="excel-dialog-ok" class="excel-primary-btn">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TOAST INTERNO DO EXCEL -->
+    <div id="excel-toast" class="excel-toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- MOUSE HÍBRIDO: TRACKPAD VIRTUAL + CURSOR DE SETINHA -->
+    <div id="virtual-cursor" class="virtual-cursor hidden" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M4 2l14 11-6 1.2 3.2 6.8-2.4 1.1-3.2-6.8L4 19.5V2z" fill="#ffffff" stroke="#0f172a" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    </div>
+    <div id="trackpad-widget" class="trackpad-widget hidden" aria-label="Trackpad Virtual">
+      <div class="trackpad-header">
+        <span>Trackpad PC</span>
+        <button type="button" id="btn-close-trackpad" aria-label="Fechar Trackpad">×</button>
+      </div>
+      <div id="trackpad-surface" class="trackpad-surface">Arraste o dedo para mover o cursor</div>
+      <div class="trackpad-buttons">
+        <button type="button" id="btn-tp-left" class="tp-btn">Clique Esq.</button>
+        <button type="button" id="btn-tp-right" class="tp-btn">Clique Dir.</button>
+      </div>
+    </div>
+
+    <!-- MINI-TECLADO QWERTY DE PC RETRÁTIL (NUNCA ABRE TECLADO NATIVO) -->
+    <section id="pc-keyboard" class="pc-keyboard hidden" aria-label="Mini-Teclado de PC PT-BR"></section>
+  </div>
+
+  <!-- ======================================================================
+       MODAIS COMPARTILHADOS (CADERNO DE ATALHOS, BLOQUINHO E ÁUDIO)
+       ====================================================================== -->
+  <!-- Popover de Áudio -->
+  <div id="audio-popover" class="audio-popover hidden" role="dialog" aria-label="Controles de música e áudio">
+    <div class="popover-title">Áudio & Música Ambiente</div>
+    <div class="audio-row">
+      <button type="button" id="btn-bgm-toggle" class="excel-primary-btn">Ligar Música</button>
+      <button type="button" id="btn-sfx-toggle" class="excel-secondary-btn">Efeitos: ON</button>
+    </div>
+    <label class="audio-vol-label" for="bgm-volume-slider">
+      <span>Volume da música</span>
+      <span id="bgm-volume-pct">35%</span>
+    </label>
+    <input type="range" id="bgm-volume-slider" min="0" max="100" step="5" value="35" />
+    <div class="audio-file-row">
+      <button type="button" id="btn-pick-audio" class="audio-pick-btn">📂 Trocar faixa (MP3 local)</button>
+      <input type="file" id="audio-file-input" accept="audio/*" class="hidden" />
+      <span id="bgm-track-name" class="audio-track-name">desk_by_the_window.mp3</span>
+    </div>
+  </div>
+
+  <!-- Caderno de Atalhos -->
+  <div id="shortcuts-modal" class="cozy-modal hidden" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
+    <div class="cozy-modal-backdrop" data-close-overlay="shortcuts-modal"></div>
+    <div class="notebook-sheet">
+      <div class="notebook-spiral" aria-hidden="true"></div>
+      <div class="notebook-header">
+        <div>
+          <span class="notebook-kicker">Guia de Consulta Rápida · Excel PT-BR</span>
+          <h2 id="shortcuts-title">Caderno de Atalhos</h2>
+        </div>
+        <button type="button" class="cozy-close-btn" data-close-overlay="shortcuts-modal" aria-label="Fechar caderno">×</button>
+      </div>
+      <div id="shortcuts-tabs" class="notebook-tabs" role="tablist"></div>
+      <div id="shortcuts-list" class="notebook-body"></div>
+    </div>
+  </div>
+
+  <!-- Bloquinho de Desafios -->
+  <div id="challenges-modal" class="cozy-modal hidden" role="dialog" aria-modal="true" aria-labelledby="challenges-title">
+    <div class="cozy-modal-backdrop" data-close-overlay="challenges-modal"></div>
+    <div class="notepad-sheet">
+      <div class="notepad-top-strip"></div>
+      <div class="notepad-header">
+        <div>
+          <span class="notepad-kicker">Exercícios de Fixação · Curso Excel 2016</span>
+          <h2 id="challenges-title">Bloquinho de Desafios</h2>
+        </div>
+        <button type="button" class="cozy-close-btn" data-close-overlay="challenges-modal" aria-label="Fechar bloquinho">×</button>
+      </div>
+      <div id="challenges-cards" class="notepad-cards"></div>
+      <div class="notepad-footer">
+        <button type="button" id="btn-free-mode" class="excel-secondary-btn">Usar Excel em Modo Livre</button>
+        <button type="button" id="btn-reset-challenges" class="danger-text-btn">Resetar Arquivos & Progresso</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/scene3d.js"></script>
+</body>
+</html>
