@@ -1,9 +1,9 @@
 /**
- * audio.js — Música ambiente em loop (assets/audio/bgm.mp3) + efeitos sonoros sutis via Web Audio API
- * Respeita autoplay mobile (inicia no primeiro toque), com controle de volume, mudo e troca de faixa local.
+ * audio.js (V2) — Música ambiente em loop (assets/audio/bgm.mp3), chuva suave sintetizada
+ * via Web Audio API, efeitos sonoros sutis e feedback tátil seguro (navigator.vibrate).
  */
 
-const AUDIO_STORAGE_KEY = 'excelCozy3d_audio_v1';
+const AUDIO_STORAGE_KEY = 'excelCozy3d_audio_v2';
 
 export class CozyAudioManager {
   constructor() {
@@ -13,7 +13,11 @@ export class CozyAudioManager {
     this.bgmUserPaused = this.prefs.bgmMuted;
     this.sfxMuted = this.prefs.sfxMuted;
     this.volume = this.prefs.volume;
+    this.rainEnabled = this.prefs.rainEnabled;
+    this.rainVolume = this.prefs.rainVolume;
+
     this.ctx = null;
+    this.rainNodes = null;
     this.customObjectUrl = null;
     this.firstGestureBound = false;
 
@@ -23,15 +27,23 @@ export class CozyAudioManager {
   }
 
   loadPrefs() {
-    const defaults = { volume: 0.35, bgmMuted: false, sfxMuted: false };
+    const defaults = {
+      volume: 0.35,
+      bgmMuted: false,
+      sfxMuted: false,
+      rainEnabled: false,
+      rainVolume: 0.35
+    };
     try {
       const raw = localStorage.getItem(AUDIO_STORAGE_KEY);
       if (!raw) return defaults;
-      const parsed = JSON.parse(raw);
+      const p = JSON.parse(raw);
       return {
-        volume: typeof parsed.volume === 'number' ? Math.max(0, Math.min(1, parsed.volume)) : 0.35,
-        bgmMuted: Boolean(parsed.bgmMuted),
-        sfxMuted: Boolean(parsed.sfxMuted)
+        volume: typeof p.volume === 'number' ? Math.max(0, Math.min(1, p.volume)) : 0.35,
+        bgmMuted: Boolean(p.bgmMuted),
+        sfxMuted: Boolean(p.sfxMuted),
+        rainEnabled: Boolean(p.rainEnabled),
+        rainVolume: typeof p.rainVolume === 'number' ? Math.max(0, Math.min(1, p.rainVolume)) : 0.35
       };
     } catch {
       return defaults;
@@ -45,7 +57,9 @@ export class CozyAudioManager {
         JSON.stringify({
           volume: this.volume,
           bgmMuted: this.bgmUserPaused,
-          sfxMuted: this.sfxMuted
+          sfxMuted: this.sfxMuted,
+          rainEnabled: this.rainEnabled,
+          rainVolume: this.rainVolume
         })
       );
     } catch {
@@ -60,17 +74,14 @@ export class CozyAudioManager {
     this.bgm.preload = 'metadata';
     this.bgm.volume = this.volume;
 
-    // Tratamento silencioso caso o arquivo falhe ou esteja ausente
     this.bgm.addEventListener('error', () => {
       this.bgmPlaying = false;
       this.syncUi();
     });
-
     this.bgm.addEventListener('play', () => {
       this.bgmPlaying = true;
       this.syncUi();
     });
-
     this.bgm.addEventListener('pause', () => {
       this.bgmPlaying = false;
       this.syncUi();
@@ -83,9 +94,10 @@ export class CozyAudioManager {
 
     const onFirstTouch = () => {
       if (!this.bgmUserPaused && this.bgm && this.bgm.paused) {
-        this.bgm.play().catch(() => {
-          // Navegador pode bloquear em modo headless sem interação real
-        });
+        this.bgm.play().catch(() => {});
+      }
+      if (this.rainEnabled) {
+        this.startRainSound();
       }
       window.removeEventListener('pointerdown', onFirstTouch);
       window.removeEventListener('keydown', onFirstTouch);
@@ -104,12 +116,15 @@ export class CozyAudioManager {
     const btnToggleBgm = document.getElementById('btn-bgm-toggle');
     const btnToggleSfx = document.getElementById('btn-sfx-toggle');
     const volSlider = document.getElementById('bgm-volume-slider');
+    const btnRain = document.getElementById('btn-rain-audio');
+    const rainSlider = document.getElementById('rain-volume-slider');
     const btnPick = document.getElementById('btn-pick-audio');
     const fileInput = document.getElementById('audio-file-input');
 
     const togglePopover = (e) => {
       e.stopPropagation();
       this.playClick();
+      document.getElementById('pomodoro-popover')?.classList.add('hidden');
       popover?.classList.toggle('hidden');
       this.syncUi();
     };
@@ -130,9 +145,7 @@ export class CozyAudioManager {
       }
     });
 
-    btnToggleBgm?.addEventListener('click', () => {
-      this.toggleBgm();
-    });
+    btnToggleBgm?.addEventListener('click', () => this.toggleBgm());
 
     btnToggleSfx?.addEventListener('click', () => {
       this.sfxMuted = !this.sfxMuted;
@@ -141,9 +154,15 @@ export class CozyAudioManager {
       if (!this.sfxMuted) this.playClick();
     });
 
-    volSlider?.addEventListener('input', (e) => {
-      const pct = Number(e.target.value);
-      this.setVolume(pct / 100);
+    volSlider?.addEventListener('input', (e) => this.setVolume(Number(e.target.value) / 100));
+
+    btnRain?.addEventListener('click', () => {
+      this.setRainEnabled(!this.rainEnabled);
+      this.playClick();
+    });
+
+    rainSlider?.addEventListener('input', (e) => {
+      this.setRainVolume(Number(e.target.value) / 100);
     });
 
     btnPick?.addEventListener('click', () => {
@@ -188,12 +207,109 @@ export class CozyAudioManager {
     this.syncUi();
   }
 
+  /* ========================================================================
+     SOM SUAVE DE CHUVA SINTETIZADO (WEB AUDIO API — ZERO MP3 EXTERNO)
+     ======================================================================== */
+  setRainEnabled(enabled) {
+    this.rainEnabled = Boolean(enabled);
+    if (this.rainEnabled) {
+      this.startRainSound();
+    } else {
+      this.stopRainSound();
+    }
+    this.savePrefs();
+    this.syncUi();
+  }
+
+  setRainVolume(val) {
+    this.rainVolume = Math.max(0, Math.min(1, val));
+    if (this.rainNodes?.gain && this.ctx) {
+      this.rainNodes.gain.gain.setTargetAtTime(this.rainVolume * 0.22, this.ctx.currentTime, 0.08);
+    }
+    this.savePrefs();
+    this.syncUi();
+  }
+
+  startRainSound() {
+    const ctx = this._ctx(true);
+    if (!ctx) return;
+    if (this.rainNodes) {
+      this.rainNodes.gain.gain.setTargetAtTime(this.rainVolume * 0.22, ctx.currentTime, 0.15);
+      return;
+    }
+
+    try {
+      // Gera 2 segundos de ruído rosa filtrado para chuva calma na janela
+      const sampleRate = ctx.sampleRate;
+      const length = sampleRate * 2;
+      const buffer = ctx.createBuffer(1, length, sampleRate);
+      const data = buffer.getChannelData(0);
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      for (let i = 0; i < length; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + white * 0.029;
+        b1 = 0.985 * b1 + white * 0.032;
+        b2 = 0.950 * b2 + white * 0.048;
+        data[i] = (b0 + b1 + b2 + white * 0.018) * 1.4;
+      }
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = 1150;
+
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 240;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(this.rainVolume * 0.22, ctx.currentTime + 0.35);
+
+      source.connect(highpass);
+      highpass.connect(lowpass);
+      lowpass.connect(gain);
+      gain.connect(ctx.destination);
+      source.start();
+
+      this.rainNodes = { source, gain };
+    } catch {
+      this.rainNodes = null;
+    }
+  }
+
+  stopRainSound() {
+    if (!this.rainNodes || !this.ctx) return;
+    try {
+      const { source, gain } = this.rainNodes;
+      gain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.12);
+      setTimeout(() => {
+        try {
+          source.stop();
+        } catch {
+          // ignora
+        }
+      }, 280);
+    } catch {
+      // ignora
+    }
+    this.rainNodes = null;
+  }
+
   syncUi() {
     if (typeof document === 'undefined') return;
     const btnToggleBgm = document.getElementById('btn-bgm-toggle');
     const btnToggleSfx = document.getElementById('btn-sfx-toggle');
     const volSlider = document.getElementById('bgm-volume-slider');
     const volPct = document.getElementById('bgm-volume-pct');
+    const btnRain = document.getElementById('btn-rain-audio');
+    const rainSlider = document.getElementById('rain-volume-slider');
+    const rainPct = document.getElementById('rain-volume-pct');
     const hudIcon = document.getElementById('hud-audio-icon');
 
     const isOn = !this.bgmUserPaused && (this.bgmPlaying || !this.bgm?.paused);
@@ -201,14 +317,33 @@ export class CozyAudioManager {
     if (btnToggleSfx) btnToggleSfx.textContent = this.sfxMuted ? 'Efeitos: OFF' : 'Efeitos: ON';
     if (volSlider) volSlider.value = String(Math.round(this.volume * 100));
     if (volPct) volPct.textContent = `${Math.round(this.volume * 100)}%`;
-    if (hudIcon) hudIcon.textContent = this.bgmUserPaused ? '🔇' : '🎵';
+
+    if (btnRain) {
+      btnRain.textContent = this.rainEnabled ? '🌧️ Chuva: ON' : '🌧️ Chuva: OFF';
+      btnRain.setAttribute('aria-pressed', String(this.rainEnabled));
+    }
+    if (rainSlider) rainSlider.value = String(Math.round(this.rainVolume * 100));
+    if (rainPct) rainPct.textContent = `${Math.round(this.rainVolume * 100)}%`;
+    if (hudIcon) hudIcon.textContent = this.bgmUserPaused && !this.rainEnabled ? '🔇' : '🎵';
   }
 
   /* ========================================================================
-     EFEITOS SONOROS LEVES (WEB AUDIO API)
+     FEEDBACK TÁTIL (HAPTICS) + EFEITOS SONOROS WEB AUDIO
      ======================================================================== */
-  _ctx() {
-    if (this.sfxMuted || typeof window === 'undefined') return null;
+  vibrate(pattern) {
+    if (this.sfxMuted) return;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      // ignora em navegadores sem suporte
+    }
+  }
+
+  _ctx(forceEvenIfSfxMuted = false) {
+    if (!forceEvenIfSfxMuted && this.sfxMuted) return null;
+    if (typeof window === 'undefined') return null;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return null;
     if (!this.ctx) {
@@ -250,26 +385,46 @@ export class CozyAudioManager {
 
   playClick() {
     this._tone({ freq: 580, endFreq: 400, duration: 0.025, type: 'triangle', volume: 0.05 });
+    this.vibrate(12);
   }
 
   playKey() {
     this._tone({ freq: 740, endFreq: 320, duration: 0.022, type: 'triangle', volume: 0.045 });
+    this.vibrate(10);
+  }
+
+  playLongPress() {
+    this._tone({ freq: 440, endFreq: 660, duration: 0.045, type: 'sine', volume: 0.055 });
+    this.vibrate(28);
+  }
+
+  playLampSwitch() {
+    this._tone({ freq: 920, endFreq: 520, duration: 0.03, type: 'square', volume: 0.035 });
+    this.vibrate(16);
   }
 
   playCoffeeSip() {
-    // Som suave aconchegante de gole + tilintar leve de porcelana
     this._tone({ freq: 290, endFreq: 510, duration: 0.14, type: 'sine', volume: 0.055, delay: 0 });
     this._tone({ freq: 440, endFreq: 340, duration: 0.12, type: 'sine', volume: 0.045, delay: 0.16 });
     this._tone({ freq: 1480, endFreq: 1320, duration: 0.09, type: 'triangle', volume: 0.035, delay: 0.34 });
+    this.vibrate([18, 45, 18]);
   }
 
   playPageFlip() {
     this._tone({ freq: 420, endFreq: 680, duration: 0.055, type: 'sine', volume: 0.04 });
+    this.vibrate(12);
   }
 
   playStepDone() {
     this._tone({ freq: 587.33, duration: 0.075, type: 'sine', volume: 0.07, delay: 0 });
     this._tone({ freq: 880, duration: 0.12, type: 'triangle', volume: 0.065, delay: 0.07 });
+    this.vibrate([20, 35, 30]);
+  }
+
+  playPomodoroBell() {
+    this._tone({ freq: 880, duration: 0.28, type: 'sine', volume: 0.08, delay: 0 });
+    this._tone({ freq: 1318.5, duration: 0.36, type: 'sine', volume: 0.07, delay: 0.18 });
+    this.vibrate([35, 50, 35, 50, 60]);
   }
 
   playChallengeComplete() {
@@ -282,9 +437,11 @@ export class CozyAudioManager {
     for (const n of notes) {
       this._tone({ ...n, type: 'triangle', volume: 0.08 });
     }
+    this.vibrate([30, 45, 30, 45, 75]);
   }
 
   playError() {
     this._tone({ freq: 220, endFreq: 165, duration: 0.11, type: 'triangle', volume: 0.065 });
+    this.vibrate([45, 30, 45]);
   }
 }

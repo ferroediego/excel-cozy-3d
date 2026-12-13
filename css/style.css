@@ -1348,7 +1348,7 @@ button {
   color: #1f2937;
 }
 
-/* Post-it recolhível de desafio dentro da área da planilha (nunca cobre Barra de Fórmulas) */
+/* Post-it Inteligente: arrastável e recolhe para pílula compacta quando Teclado/Trackpad abre */
 .challenge-postit {
   position: absolute;
   top: 8px;
@@ -1364,10 +1364,24 @@ button {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  transition: width 160ms ease, border-radius 160ms ease;
+}
+
+.challenge-postit.collapsed {
+  width: auto;
+  min-width: 146px;
+  max-height: 30px;
+  border-radius: 999px;
 }
 
 .challenge-postit.collapsed .postit-body {
   display: none;
+}
+
+.challenge-postit.dragging {
+  opacity: 0.92;
+  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.34);
+  transition: none;
 }
 
 .postit-header {
@@ -1377,11 +1391,18 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.postit-header:active {
+  cursor: grabbing;
 }
 
 .postit-title {
   font-size: 0.72rem;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 .postit-header-btns {
@@ -1940,4 +1961,207 @@ button {
 @keyframes pop-up {
   from { opacity: 0; transform: translate(-50%, 6px); }
   to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* ==========================================================================
+   V2: POMODORO, RAIN AUDIO, FORMULA AUTOCOMPLETE & TACTILE RANGE HANDLE
+   ========================================================================== */
+.hud-pill[aria-pressed="true"] {
+  background: rgba(34, 197, 94, 0.85);
+  border-color: #86efac;
+  color: #ffffff;
+}
+
+.top-pomo-pill {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.top-pomo-pill.running {
+  background: rgba(34, 197, 94, 0.35);
+  border-color: #86efac;
+}
+
+/* Alça tátil de seleção de intervalo na célula ativa */
+.xl-cell.is-active::after {
+  display: none; /* substituído por elemento interativo .xl-range-handle */
+}
+
+.xl-range-handle {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 14px;
+  height: 14px;
+  z-index: 6;
+  cursor: crosshair;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.xl-range-handle::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: var(--excel-green);
+  border: 1.5px solid #ffffff;
+  border-radius: 1px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* Faixa de Autocomplete de Fórmulas PT-BR no Mini-Teclado */
+.pc-kb-autocomplete {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 2px 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.pc-kb-autocomplete::-webkit-scrollbar {
+  display: none;
+}
+
+.ac-label {
+  flex-shrink: 0;
+  font-family: Georgia, serif;
+  font-style: italic;
+  font-weight: 800;
+  font-size: 0.72rem;
+  color: #4ade80;
+  padding: 0 4px;
+}
+
+.ac-chip {
+  flex-shrink: 0;
+  height: 23px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: #14532d;
+  border: 1px solid #22c55e;
+  color: #dcfce7;
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ac-chip:active {
+  transform: scale(0.95);
+  background: #22c55e;
+  color: #052e16;
+}
+
+/* Rain & Divider in Audio Popover */
+.audio-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.audio-rain-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.audio-rain-row .excel-secondary-btn[aria-pressed="true"] {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.audio-mini-pct {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: #94a3b8;
+}
+
+#rain-volume-slider {
+  width: 100%;
+  accent-color: #38bdf8;
+}
+
+/* Popover Pomodoro */
+.pomodoro-popover {
+  position: fixed;
+  top: 44px;
+  right: 12px;
+  z-index: 280;
+  width: 232px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pomodoro-popover .popover-title {
+  color: #fde68a;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.pomo-display-box {
+  padding: 8px;
+  border-radius: 8px;
+  background: #0f172a;
+  border: 1px solid #334155;
+  text-align: center;
+}
+
+.pomo-mode-badge {
+  display: inline-block;
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #4ade80;
+  margin-bottom: 2px;
+}
+
+.pomo-mode-badge.break {
+  color: #fbbf24;
+}
+
+.pomo-big-time {
+  font-family: var(--font-mono);
+  font-size: 1.65rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #f8fafc;
+}
+
+.pomo-btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+/* Compact HUD pills em telas menores */
+@media (max-width: 860px) {
+  .room-brand span:last-child {
+    display: none;
+  }
+  .hud-pill {
+    padding: 0 8px;
+    font-size: 0.69rem;
+  }
 }

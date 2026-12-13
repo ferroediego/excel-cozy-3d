@@ -13,10 +13,28 @@ const DEAD_KEY_MAP = {
   '^': { a: 'â', e: 'ê', o: 'ô', A: 'Â', E: 'Ê', O: 'Ô' }
 };
 
+const PTBR_FORMULA_SUGGESTIONS = [
+  'SOMA(',
+  'MÉDIA(',
+  'MÁXIMO(',
+  'MÍNIMO(',
+  'SE(',
+  'CONT.SE(',
+  'CONT.NÚM('
+];
+
+function stripAccentsUpper(str) {
+  return String(str ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+}
+
 export class InputOverlay {
-  constructor({ excel, audio }) {
+  constructor({ excel, audio, challenges = null }) {
     this.excel = excel;
     this.audio = audio;
+    this.challenges = challenges;
 
     // Estado do Mini-Teclado PC
     this.keyboardVisible = false;
@@ -24,6 +42,7 @@ export class InputOverlay {
     this.mods = { ctrl: 'off', shift: 'off', alt: 'off' };
     this.lastModTapTime = { ctrl: 0, shift: 0, alt: 0 };
     this.pendingDeadKey = null; // '~' | '´' | '^' | null
+    this.autocompleteMatches = [];
 
     // Estado do Trackpad Virtual
     this.trackpadActive = false;
@@ -76,6 +95,8 @@ export class InputOverlay {
     this.keyboardVisible = true;
     this.dom.kbEl?.classList.remove('hidden');
     this.dom.btnToggleKb?.setAttribute('aria-pressed', 'true');
+    // Post-it Inteligente: recolhe para pílula compacta quando teclado abre
+    this.challenges?.setPostitCollapsed(true);
   }
 
   hideKeyboard() {
@@ -96,8 +117,61 @@ export class InputOverlay {
     this.dom.cursorEl?.classList.toggle('hidden', !this.trackpadActive);
     this.dom.btnToggleTp?.setAttribute('aria-pressed', String(this.trackpadActive));
     if (this.trackpadActive) {
+      this.challenges?.setPostitCollapsed(true);
       this.cursorPos = { x: window.innerWidth * 0.42, y: window.innerHeight * 0.45 };
       this.updateCursorEl();
+    }
+  }
+
+  /** Atualiza a faixa de autocomplete de fórmulas PT-BR quando o usuário digita '=' */
+  updateFormulaAutocomplete(editBuffer = '', isEditing = false) {
+    const trimmed = String(editBuffer ?? '').trim();
+    if (!isEditing || !trimmed.startsWith('=')) {
+      if (this.autocompleteMatches.length > 0) {
+        this.autocompleteMatches = [];
+        this.renderAutocompleteStrip();
+      }
+      return;
+    }
+
+    const tailMatch = /(?:^=|[+\-*/(;:\s])([A-Za-zÀ-ÿ.]*)$/.exec(trimmed);
+    const prefix = tailMatch ? stripAccentsUpper(tailMatch[1]) : '';
+    this.autocompleteMatches = prefix
+      ? PTBR_FORMULA_SUGGESTIONS.filter((fn) => stripAccentsUpper(fn).startsWith(prefix))
+      : PTBR_FORMULA_SUGGESTIONS;
+
+    this.renderAutocompleteStrip();
+  }
+
+  renderAutocompleteStrip() {
+    const kb = this.dom.kbEl;
+    if (!kb) return;
+    let strip = kb.querySelector('#pc-kb-autocomplete');
+    if (this.autocompleteMatches.length === 0) {
+      strip?.remove();
+      return;
+    }
+
+    if (!strip) {
+      strip = document.createElement('div');
+      strip.id = 'pc-kb-autocomplete';
+      strip.className = 'pc-kb-autocomplete';
+      kb.prepend(strip);
+    }
+
+    strip.innerHTML = '<span class="ac-label">fx</span>';
+    for (const fn of this.autocompleteMatches) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'ac-chip';
+      chip.textContent = fn;
+      chip.setAttribute('data-ac-fn', fn);
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.audio?.playKey();
+        this.excel.applyFormulaSuggestion(fn);
+      });
+      strip.appendChild(chip);
     }
   }
 
@@ -291,6 +365,7 @@ export class InputOverlay {
       }
       kb.appendChild(rowEl);
     }
+    this.renderAutocompleteStrip();
   }
 
   handleModifierTap(mod) {

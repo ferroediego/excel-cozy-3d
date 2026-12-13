@@ -15,6 +15,7 @@ import {
   colIndexToLetter,
   colLetterToIndex,
   parseCellRef,
+  expandRange,
   evaluateCell,
   parsePtBrNumber,
   formatPtBrNumber,
@@ -53,10 +54,11 @@ function createBlankWorkbook(name = 'Pasta1') {
 }
 
 export class ExcelDesktopApp {
-  constructor({ audio, challenges, onStandUp }) {
+  constructor({ audio, challenges, onStandUp, onWorkbookChanged = null }) {
     this.audio = audio;
     this.challenges = challenges;
     this.onStandUp = onStandUp;
+    this.onWorkbookChanged = onWorkbookChanged;
     this.inputOverlay = null;
 
     this.files = this.loadFiles();
@@ -69,11 +71,14 @@ export class ExcelDesktopApp {
     // Seleção
     this.activeCell = 'A1';
     this.selection = {
-      type: 'cell', // 'cell' | 'rows' | 'cols' | 'all'
+      type: 'cell', // 'cell' | 'range' | 'rows' | 'cols' | 'all'
       cells: ['A1'],
+      rangeStart: 'A1',
+      rangeEnd: 'A1',
       rows: [],
       cols: []
     };
+    this.dragRange = null;
 
     // Edição de célula
     this.isEditing = false;
@@ -482,12 +487,15 @@ export class ExcelDesktopApp {
       this.dom.formulaText.textContent = '';
       this.dom.formulaDisplay.classList.remove('editing');
       this.dom.formulaCursor.classList.add('hidden');
+      this.inputOverlay?.updateFormulaAutocomplete('', false);
       return;
     }
 
     const sheet = this.getActiveSheet();
     let label = this.activeCell;
-    if (this.selection.type === 'rows' && this.selection.rows.length > 0) {
+    if (this.selection.type === 'range' && this.selection.rangeStart && this.selection.rangeEnd) {
+      label = `${this.selection.rangeStart}:${this.selection.rangeEnd}`;
+    } else if (this.selection.type === 'rows' && this.selection.rows.length > 0) {
       label = this.selection.rows.map((r) => `${r}:${r}`).join(';');
     } else if (this.selection.type === 'cols' && this.selection.cols.length > 0) {
       label = this.selection.cols.map((c) => `${colIndexToLetter(c)}:${colIndexToLetter(c)}`).join(';');
@@ -501,6 +509,99 @@ export class ExcelDesktopApp {
     this.dom.formulaDisplay.classList.toggle('editing', this.isEditing);
     this.dom.formulaCursor.classList.toggle('hidden', !this.isEditing);
     this.dom.statusMode.textContent = this.isEditing ? 'Editando' : 'Pronto';
+    this.inputOverlay?.updateFormulaAutocomplete(this.editBuffer, this.isEditing);
+  }
+
+  /** Helper de Toque Longo (~450ms) para abrir menu de Clique Direito no celular */
+  attachLongPress(el, onLongPress) {
+    let timer = null;
+    let sx = 0;
+    let sy = 0;
+
+    const clear = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) return;
+      if (e.target?.getAttribute?.('data-range-handle')) return;
+      sx = e.clientX;
+      sy = e.clientY;
+      clear();
+      timer = setTimeout(() => {
+        timer = null;
+        this.audio?.playLongPress();
+        onLongPress(sx, sy);
+      }, 450);
+    });
+
+    el.addEventListener('pointermove', (e) => {
+      if (!timer) return;
+      if (Math.hypot(e.clientX - sx, e.clientY - sy) > 10) clear();
+    });
+
+    el.addEventListener('pointerup', clear);
+    el.addEventListener('pointercancel', clear);
+  }
+
+  /** Inicia seleção de intervalo tátil arrastando a alça verde da célula ativa */
+  startRangeHandleDrag(e, startCellId) {
+    e.stopPropagation();
+    e.preventDefault();
+    const pointerId = e.pointerId;
+    this.audio?.playClick();
+
+    const onMove = (ev) => {
+      if (ev.pointerId !== pointerId) return;
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+      const cellEl = hit?.closest?.('[data-xl-cell]');
+      const endId = cellEl?.getAttribute?.('data-xl-cell');
+      if (!endId) return;
+      if (this.selection.type === 'range' && this.selection.rangeEnd === endId) return;
+      this.selectCellRange(startCellId, endId);
+    };
+
+    const onUp = (ev) => {
+      if (ev.pointerId !== pointerId) return;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
+
+  selectCellRange(startId, endId) {
+    const cells = expandRange(`${startId}:${endId}`);
+    if (cells.length <= 1) {
+      this.activeCell = startId;
+      this.selection = { type: 'cell', cells: [startId], rangeStart: startId, rangeEnd: startId, rows: [], cols: [] };
+    } else {
+      this.activeCell = startId;
+      this.selection = { type: 'range', cells, rangeStart: startId, rangeEnd: endId, rows: [], cols: [] };
+    }
+    this.renderAll();
+  }
+
+  applyFormulaSuggestion(fnToken) {
+    if (!this.isEditing) {
+      this.isEditing = true;
+      this.editBuffer = `=${fnToken}`;
+    } else {
+      const m = /(^=|[+\-*/(;:\s])([A-Za-zÀ-ÿ.]*)$/.exec(this.editBuffer);
+      if (m) {
+        const prefixLen = m[2].length;
+        this.editBuffer = this.editBuffer.slice(0, this.editBuffer.length - prefixLen) + fnToken;
+      } else {
+        this.editBuffer += fnToken;
+      }
+    }
+    this.renderFormulaBar();
   }
 
   renderGrid() {
@@ -550,6 +651,10 @@ export class ExcelDesktopApp {
         this.handleColHeaderClick(c, e);
         this.openContextMenuForSelection(e.clientX, e.clientY);
       });
+      this.attachLongPress(th, (x, y) => {
+        this.handleColHeaderClick(c);
+        this.openContextMenuForSelection(x, y);
+      });
       headTr.appendChild(th);
     }
 
@@ -579,6 +684,10 @@ export class ExcelDesktopApp {
         e.preventDefault();
         if (!selectedRowSet.has(r)) this.handleRowHeaderClick(r, e);
         this.openContextMenuForSelection(e.clientX, e.clientY);
+      });
+      this.attachLongPress(rTh, (x, y) => {
+        if (!selectedRowSet.has(r)) this.handleRowHeaderClick(r);
+        this.openContextMenuForSelection(x, y);
       });
       tr.appendChild(rTh);
 
@@ -627,7 +736,8 @@ export class ExcelDesktopApp {
         if (inSelection && !(this.selection.type === 'cell' && this.selection.cells.length === 1)) {
           td.classList.add('in-selection');
         }
-        if (cellId === this.activeCell && this.selection.type !== 'all') {
+        const isActiveCell = cellId === this.activeCell && this.selection.type !== 'all';
+        if (isActiveCell) {
           td.classList.add('is-active');
         }
 
@@ -639,6 +749,16 @@ export class ExcelDesktopApp {
         inner.textContent = display;
         td.appendChild(inner);
 
+        // Alça verde tátil para arrastar e selecionar intervalo (ex.: A1:C5)
+        if (isActiveCell) {
+          const handle = document.createElement('span');
+          handle.className = 'xl-range-handle';
+          handle.setAttribute('data-range-handle', 'true');
+          handle.title = 'Arraste para selecionar um intervalo';
+          handle.addEventListener('pointerdown', (ev) => this.startRangeHandleDrag(ev, cellId));
+          td.appendChild(handle);
+        }
+
         td.addEventListener('click', (e) => this.handleCellClick(cellId, e));
         td.addEventListener('dblclick', () => {
           this.startCellEditing(true);
@@ -648,6 +768,10 @@ export class ExcelDesktopApp {
           e.preventDefault();
           if (this.selection.type === 'cell') this.handleCellClick(cellId, e);
           this.openContextMenuForSelection(e.clientX, e.clientY);
+        });
+        this.attachLongPress(td, (x, y) => {
+          if (this.selection.type === 'cell') this.handleCellClick(cellId);
+          this.openContextMenuForSelection(x, y);
         });
 
         tr.appendChild(td);
@@ -682,6 +806,10 @@ export class ExcelDesktopApp {
         this.switchSheet(idx);
         this.openSheetContextMenu(e.clientX, e.clientY);
       });
+      this.attachLongPress(btn, (x, y) => {
+        this.switchSheet(idx);
+        this.openSheetContextMenu(x, y);
+      });
       this.dom.sheetTabs.appendChild(btn);
     });
 
@@ -689,9 +817,27 @@ export class ExcelDesktopApp {
     this.dom.zoomSlider.value = String(z);
     this.dom.zoomValue.textContent = `${z}%`;
 
-    // Mini resumo na barra de status
+    // Resumo inteligente na Barra de Status (Linhas OU Média/Contagem/Soma de intervalo)
     if (this.selection.type === 'rows' && this.selection.rows.length > 0) {
       this.dom.selectionSummary.textContent = `${this.selection.rows.length} linha(s) · Alt: ${sheet.rowHeights?.[this.selection.rows[0]] ?? sheet.defaultRowHeight}`;
+    } else if ((this.selection.type === 'range' || this.selection.type === 'cell') && this.selection.cells.length > 1) {
+      const nums = [];
+      let nonEmpty = 0;
+      for (const id of this.selection.cells) {
+        const ev = evaluateCell(id, sheet);
+        if (ev.ok && ev.value !== '') {
+          nonEmpty++;
+          const n = typeof ev.value === 'number' ? ev.value : parsePtBrNumber(ev.value);
+          if (!Number.isNaN(n)) nums.push(n);
+        }
+      }
+      if (nums.length > 0) {
+        const soma = nums.reduce((a, b) => a + b, 0);
+        const media = soma / nums.length;
+        this.dom.selectionSummary.textContent = `Média: ${formatPtBrNumber(media, { decimals: 2 })} · Cont: ${nonEmpty} · Soma: ${formatPtBrNumber(soma, { decimals: 2 })}`;
+      } else {
+        this.dom.selectionSummary.textContent = `Contagem: ${nonEmpty}`;
+      }
     } else {
       this.dom.selectionSummary.textContent = '';
     }
@@ -718,16 +864,24 @@ export class ExcelDesktopApp {
     this.audio?.playClick();
 
     const ctrl = Boolean(e?.ctrlKey || e?.metaKey || this.inputOverlay?.isCtrlActive());
-    if (ctrl && this.selection.type === 'cell') {
+    const shift = Boolean(e?.shiftKey || this.inputOverlay?.isShiftActive());
+
+    if (shift && this.activeCell) {
+      this.inputOverlay?.consumeArmedModifiers();
+      this.selectCellRange(this.activeCell, cellId);
+      return;
+    }
+
+    if (ctrl && (this.selection.type === 'cell' || this.selection.type === 'range')) {
       const set = new Set(this.selection.cells);
       if (set.has(cellId) && set.size > 1) set.delete(cellId);
       else set.add(cellId);
-      this.selection = { type: 'cell', cells: [...set], rows: [], cols: [] };
+      this.selection = { type: 'cell', cells: [...set], rangeStart: cellId, rangeEnd: cellId, rows: [], cols: [] };
       this.activeCell = cellId;
       this.inputOverlay?.consumeArmedModifiers();
     } else {
       this.activeCell = cellId;
-      this.selection = { type: 'cell', cells: [cellId], rows: [], cols: [] };
+      this.selection = { type: 'cell', cells: [cellId], rangeStart: cellId, rangeEnd: cellId, rows: [], cols: [] };
     }
 
     this.renderAll();
@@ -870,6 +1024,7 @@ export class ExcelDesktopApp {
       return;
     }
     if (key === 'Escape') {
+      this.closeContextMenu();
       this.cancelCellEditing();
       return;
     }
@@ -1714,6 +1869,7 @@ export class ExcelDesktopApp {
 
   notifyChallenges(event) {
     this.challenges?.notify(event, this.getChallengeSnapshot());
+    this.onWorkbookChanged?.(this.workbook);
   }
 
   showToast(msg) {

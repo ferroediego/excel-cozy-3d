@@ -1,11 +1,14 @@
 /**
- * scene3d.js — Quarto 3D Low-Poly Cozy (Three.js) + Orquestrador Principal
+ * scene3d.js (V2) — Quarto 3D Low-Poly Cozy Aprimorado + Pomodoro 3D + Clima + Monitor Dinâmico
  *
- * Recursos:
- * - Quarto acolhedor completo (cama, tapete, estante com livros, pôsteres, abajur, janela Dia/Noite, escrivaninha)
- * - 4 objetos interativos na mesa: Computador (Excel), Xícara de Café com fumaça animada, Caderno de Atalhos e Bloquinho
- * - REGRA CRÍTICA DE PERFORMANCE: pause() interrompe 100% o requestAnimationFrame do Three.js ao entrar no PC
- *   e resume() retoma instantaneamente ao clicar em "Levantar do PC".
+ * Novidades V2:
+ * - Texturas procedurais ricas (madeira com veios, tapete tramado geométrico, céu em 4 estados)
+ * - Feixe de luz volumétrica entrando pela janela + partículas de poeira iluminadas
+ * - Clima alternável (Limpo ↔ Chuva animada no vidro da janela + som de chuva sincronizado)
+ * - Objetos extras interativos no 3D: Abajur clicável, Janela clicável e Relógio Pomodoro 3D na mesa
+ * - Monitor 3D dinâmico espelhando ao vivo a planilha real editada no Excel
+ * - Transição suave de câmera ao sentar/levantar do PC + pausa absoluta do WebGL no modo PC
+ * - Modo Econômico (Eco Mode) no HUD para economizar bateria em celulares mais antigos
  */
 
 import * as THREE from 'three';
@@ -15,79 +18,102 @@ import { ShortcutsBook } from './shortcuts-book.js';
 import { ChallengesManager } from './challenges.js';
 import { ExcelDesktopApp } from './excel-app.js';
 import { InputOverlay } from './input-overlay.js';
+import { evaluateCell, formatPtBrNumber, parsePtBrNumber } from './formula-engine.js';
+
+const ECO_STORAGE_KEY = 'excelCozy3d_eco_v2';
 
 function createWoodFloorTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#9e6f4a';
+  ctx.fillRect(0, 0, 512, 512);
+
+  const plankH = 64;
+  const palette = ['#9b6b47', '#a97954', '#946542', '#b0805a'];
+  for (let row = 0; row < 8; row++) {
+    const y = row * plankH;
+    ctx.fillStyle = palette[row % palette.length];
+    ctx.fillRect(0, y, 512, plankH - 2);
+
+    // Veios sutis da madeira
+    ctx.strokeStyle = 'rgba(72, 42, 22, 0.14)';
+    ctx.lineWidth = 1.5;
+    for (let g = 0; g < 6; g++) {
+      ctx.beginPath();
+      const gy = y + 8 + g * 9;
+      ctx.moveTo(0, gy);
+      ctx.bezierCurveTo(160, gy + ((row + g) % 2 ? 3 : -3), 340, gy - 2, 512, gy);
+      ctx.stroke();
+    }
+
+    // Emenda horizontal e vertical
+    ctx.fillStyle = 'rgba(58, 34, 18, 0.55)';
+    ctx.fillRect(0, y + plankH - 2, 512, 2);
+    const seamX = ((row * 137) % 360) + 60;
+    ctx.fillRect(seamX, y, 2, plankH);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  return tex;
+}
+
+function createRugTexture() {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#a47551';
+
+  ctx.fillStyle = '#c97b5d';
   ctx.fillRect(0, 0, 256, 256);
 
-  const plankH = 32;
-  for (let y = 0; y < 256; y += plankH) {
-    ctx.fillStyle = y % 64 === 0 ? '#9c6c49' : '#ad7d58';
-    ctx.fillRect(0, y, 256, plankH - 2);
-    ctx.fillStyle = '#7c5336';
-    ctx.fillRect(0, y + plankH - 2, 256, 2);
-    const seamX = ((y * 3) % 180) + 40;
-    ctx.fillRect(seamX, y, 2, plankH);
+  // Moldura creme interna
+  ctx.strokeStyle = '#f3dcc8';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(18, 18, 220, 220);
+
+  // Trama geométrica aconchegante
+  ctx.fillStyle = '#e7c4a8';
+  ctx.fillRect(32, 32, 192, 192);
+
+  ctx.strokeStyle = 'rgba(155, 84, 58, 0.35)';
+  ctx.lineWidth = 3;
+  for (let i = 44; i < 216; i += 24) {
+    ctx.beginPath();
+    ctx.moveTo(32, i);
+    ctx.lineTo(224, i);
+    ctx.stroke();
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(5, 5);
-  return tex;
+  ctx.fillStyle = '#b45c3e';
+  for (let x = 56; x <= 200; x += 48) {
+    for (let y = 56; y <= 200; y += 48) {
+      ctx.beginPath();
+      ctx.moveTo(x, y - 10);
+      ctx.lineTo(x + 10, y);
+      ctx.lineTo(x, y + 10);
+      ctx.lineTo(x - 10, y);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  return new THREE.CanvasTexture(c);
 }
 
-function createExcelMonitorTexture() {
+function createLightShaftTexture() {
   const c = document.createElement('canvas');
-  c.width = 320;
-  c.height = 200;
+  c.width = 128;
+  c.height = 256;
   const ctx = c.getContext('2d');
-
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, 320, 200);
-  // Barra verde do Excel
-  ctx.fillStyle = '#217346';
-  ctx.fillRect(0, 0, 320, 26);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 12px sans-serif';
-  ctx.fillText('Excel · Exerc_Basico_2016.xlsx', 10, 17);
-
-  // Ribbon cinza
-  ctx.fillStyle = '#f3f3f3';
-  ctx.fillRect(0, 26, 320, 22);
-  ctx.fillStyle = '#d4d4d4';
-  ctx.fillRect(0, 48, 320, 1);
-
-  // Grade
-  ctx.strokeStyle = '#d9e0e7';
-  ctx.lineWidth = 1;
-  for (let x = 24; x < 320; x += 48) {
-    ctx.beginPath();
-    ctx.moveTo(x, 49);
-    ctx.lineTo(x, 184);
-    ctx.stroke();
-  }
-  for (let y = 66; y < 184; y += 18) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(320, y);
-    ctx.stroke();
-  }
-
-  // Cabeçalho verde claro e célula ativa
-  ctx.fillStyle = '#e2f2e9';
-  ctx.fillRect(24, 49, 296, 17);
-  ctx.strokeStyle = '#217346';
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(72, 66, 48, 18);
-
-  // Barra inferior
-  ctx.fillStyle = '#217346';
-  ctx.fillRect(0, 184, 320, 16);
-
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, 'rgba(255, 240, 195, 0.28)');
+  grad.addColorStop(0.55, 'rgba(255, 236, 180, 0.11)');
+  grad.addColorStop(1, 'rgba(255, 236, 180, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 256);
   return new THREE.CanvasTexture(c);
 }
 
@@ -99,7 +125,6 @@ function createPosterTexture(bg, accent, line1, line2) {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 180, 240);
 
-  // Sol / montanhas minimalistas
   ctx.fillStyle = accent;
   ctx.beginPath();
   ctx.arc(90, 92, 40, 0, Math.PI * 2);
@@ -128,21 +153,28 @@ function createPosterTexture(bg, accent, line1, line2) {
   ctx.font = '12px sans-serif';
   ctx.fillStyle = '#475569';
   ctx.fillText(line2, 90, 220);
-
   return new THREE.CanvasTexture(c);
 }
 
-function createWindowSkyTexture(isNight) {
+function createWindowSkyTexture(isNight, isRainy) {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 192;
   const ctx = c.getContext('2d');
 
   const grad = ctx.createLinearGradient(0, 0, 0, 192);
-  if (isNight) {
+  if (isNight && isRainy) {
+    grad.addColorStop(0, '#0a1020');
+    grad.addColorStop(0.65, '#1b263b');
+    grad.addColorStop(1, '#2a374f');
+  } else if (isNight) {
     grad.addColorStop(0, '#0b122b');
     grad.addColorStop(0.65, '#1d2d5c');
     grad.addColorStop(1, '#2b3a67');
+  } else if (isRainy) {
+    grad.addColorStop(0, '#64748b');
+    grad.addColorStop(0.6, '#94a3b8');
+    grad.addColorStop(1, '#cbd5e1');
   } else {
     grad.addColorStop(0, '#60a5fa');
     grad.addColorStop(0.65, '#bae6fd');
@@ -151,8 +183,7 @@ function createWindowSkyTexture(isNight) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 192);
 
-  if (isNight) {
-    // Lua e estrelas
+  if (!isRainy && isNight) {
     ctx.fillStyle = '#fef3c7';
     ctx.beginPath();
     ctx.arc(195, 48, 18, 0, Math.PI * 2);
@@ -164,30 +195,31 @@ function createWindowSkyTexture(isNight) {
 
     ctx.fillStyle = '#ffffff';
     const stars = [[34, 28], [76, 46], [120, 22], [150, 62], [44, 84], [220, 92], [94, 78], [166, 30]];
-    for (const [sx, sy] of stars) {
-      ctx.fillRect(sx, sy, 2.5, 2.5);
-    }
-  } else {
-    // Sol quente e nuvens suaves
+    for (const [sx, sy] of stars) ctx.fillRect(sx, sy, 2.5, 2.5);
+  } else if (!isRainy && !isNight) {
     ctx.fillStyle = '#fef08a';
     ctx.beginPath();
     ctx.arc(196, 52, 22, 0, Math.PI * 2);
     ctx.fill();
-
-    ctx.fillStyle = 'rgba(255,255,255,0.82)';
-    const drawCloud = (x, y, s) => {
-      ctx.beginPath();
-      ctx.arc(x, y, 14 * s, 0, Math.PI * 2);
-      ctx.arc(x + 15 * s, y - 4 * s, 17 * s, 0, Math.PI * 2);
-      ctx.arc(x + 32 * s, y, 13 * s, 0, Math.PI * 2);
-      ctx.fill();
-    };
-    drawCloud(36, 56, 1);
-    drawCloud(112, 82, 0.8);
   }
 
-  // Silhueta suave de colinas e cidade aconchegante ao fundo
-  ctx.fillStyle = isNight ? '#111827' : '#65a30d';
+  // Nuvens
+  ctx.fillStyle = isRainy
+    ? (isNight ? 'rgba(51, 65, 85, 0.85)' : 'rgba(100, 116, 139, 0.72)')
+    : 'rgba(255,255,255,0.78)';
+  const drawCloud = (x, y, s) => {
+    ctx.beginPath();
+    ctx.arc(x, y, 14 * s, 0, Math.PI * 2);
+    ctx.arc(x + 15 * s, y - 4 * s, 17 * s, 0, Math.PI * 2);
+    ctx.arc(x + 32 * s, y, 13 * s, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  drawCloud(28, 52, 1.05);
+  drawCloud(112, 74, 0.9);
+  if (isRainy) drawCloud(182, 46, 1.15);
+
+  // Colinas aconchegantes ao fundo
+  ctx.fillStyle = isNight ? '#111827' : (isRainy ? '#475569' : '#65a30d');
   ctx.beginPath();
   ctx.moveTo(0, 192);
   ctx.quadraticCurveTo(64, 136, 136, 162);
@@ -203,39 +235,57 @@ export class CozyRoomScene {
   constructor() {
     this.canvas = document.getElementById('webgl-canvas');
     this.isNight = false;
+    this.isRaining = false;
+    this.lampOn = true;
+    this.ecoMode = this.loadEcoPref();
     this.isPaused = false;
     this.rafId = null;
     this.lastTime = 0;
 
+    // Estado salvo da câmera antes de sentar no PC
+    this.standingPose = { pos: new THREE.Vector3(0, 1.54, -0.35), yaw: 0, pitch: -0.15 };
+
+    // Estado Pomodoro (25 min foco / 5 min pausa)
+    this.pomodoro = {
+      mode: 'focus', // 'focus' | 'break'
+      remaining: 25 * 60,
+      running: false,
+      intervalId: null
+    };
+
     this.interactables = [];
     this.colliders = [];
     this.steamParticles = [];
+    this.dustParticles = [];
+    this.rainDrops = [];
+    this.rainTickAccum = 0;
     this.toastTimer = null;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 40);
-    this.camera.position.set(0, 1.54, -0.35);
+    this.camera.position.copy(this.standingPose.pos);
 
     this.initRenderer();
     this.initLights();
     this.buildCozyRoom();
-    this.applyLightingMode(false);
 
     // Módulos integrados
     this.audio = new CozyAudioManager();
     this.book = new ShortcutsBook(this.audio);
     this.challenges = new ChallengesManager(this.audio, {
-      onEnterPc: () => this.enterPcMode()
+      onEnterPc: () => this.enterPcMode(true)
     });
     this.excel = new ExcelDesktopApp({
       audio: this.audio,
       challenges: this.challenges,
-      onStandUp: () => this.exitPcMode()
+      onStandUp: () => this.exitPcMode(),
+      onWorkbookChanged: (wb) => this.updateMonitorFromExcel(wb)
     });
     this.challenges.attachExcel(this.excel);
     this.input = new InputOverlay({
       excel: this.excel,
-      audio: this.audio
+      audio: this.audio,
+      challenges: this.challenges
     });
     this.excel.attachInputOverlay(this.input);
 
@@ -246,11 +296,15 @@ export class CozyRoomScene {
       onInteract: (id) => this.handleObjectInteract(id)
     });
 
+    this.applyLightingAndWeather();
+    this.applyEcoMode(this.ecoMode, false);
+    this.updateMonitorFromExcel(this.excel.workbook);
+    this.redrawPomodoroClock();
     this.bindRoomHud();
+    this.bindPomodoroUi();
     this.bindResize();
     this.startLoop();
 
-    // Handle global para inspeção/QA
     window.__cozyApp = {
       scene3d: this,
       controls: this.controls,
@@ -262,6 +316,14 @@ export class CozyRoomScene {
     };
   }
 
+  loadEcoPref() {
+    try {
+      return localStorage.getItem(ECO_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
   initRenderer() {
     try {
       this.renderer = new THREE.WebGLRenderer({
@@ -269,9 +331,9 @@ export class CozyRoomScene {
         antialias: true,
         powerPreference: 'high-performance'
       });
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.ecoMode ? 1 : 1.5));
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
-      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.enabled = !this.ecoMode;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.08;
@@ -284,19 +346,19 @@ export class CozyRoomScene {
     this.hemiLight = new THREE.HemisphereLight(0xfff4e0, 0x5c4738, 0.9);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe9c2, 1.15);
-    this.sunLight.position.set(1.8, 3.2, -4.5);
+    this.sunLight = new THREE.DirectionalLight(0xffe9c2, 1.2);
+    this.sunLight.position.set(1.6, 3.2, -4.5);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(512, 512);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.scene.add(this.sunLight);
 
     // Abajur quente sobre a escrivaninha
-    this.lampLight = new THREE.PointLight(0xffb454, 0.75, 5.5, 1.6);
+    this.lampLight = new THREE.PointLight(0xffb454, 0.7, 5.8, 1.55);
     this.lampLight.position.set(-0.98, 1.32, -2.35);
     this.scene.add(this.lampLight);
 
     // Brilho suave da tela do monitor
-    this.screenLight = new THREE.PointLight(0x86efac, 0.25, 2.2, 2);
+    this.screenLight = new THREE.PointLight(0x86efac, 0.28, 2.3, 2);
     this.screenLight.position.set(0, 1.18, -2.18);
     this.scene.add(this.screenLight);
   }
@@ -304,14 +366,14 @@ export class CozyRoomScene {
   buildCozyRoom() {
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xf4eadc, roughness: 0.92 });
     const accentWallMat = new THREE.MeshStandardMaterial({ color: 0xe6d5c1, roughness: 0.9 });
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8b5e3c, roughness: 0.75 });
-    const lightWoodMat = new THREE.MeshStandardMaterial({ color: 0xb98b63, roughness: 0.72 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.65 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8b5e3c, roughness: 0.72 });
+    const lightWoodMat = new THREE.MeshStandardMaterial({ color: 0xb98b63, roughness: 0.68 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.62 });
 
-    // Chão de madeira
+    // Chão de madeira com textura detalhada
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(7.4, 6.4),
-      new THREE.MeshStandardMaterial({ map: createWoodFloorTexture(), roughness: 0.85 })
+      new THREE.MeshStandardMaterial({ map: createWoodFloorTexture(), roughness: 0.84 })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
@@ -346,29 +408,61 @@ export class CozyRoomScene {
     rightWall.position.set(3.7, 1.55, 0);
     this.scene.add(rightWall);
 
-    // Tapete aconchegante
+    // Rodapés aconchegantes
+    const baseboardMat = new THREE.MeshStandardMaterial({ color: 0x6f4a2e, roughness: 0.8 });
+    const bbBack = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.1, 0.03), baseboardMat);
+    bbBack.position.set(0, 0.05, -3.18);
+    this.scene.add(bbBack);
+
+    // Tapete tramado geométrico
     const rug = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 0.02, 2.5),
-      new THREE.MeshStandardMaterial({ color: 0xc97b5d, roughness: 0.95 })
+      new THREE.BoxGeometry(3.4, 0.022, 2.5),
+      new THREE.MeshStandardMaterial({ map: createRugTexture(), roughness: 0.95 })
     );
-    rug.position.set(0, 0.01, -0.5);
+    rug.position.set(0, 0.011, -0.5);
     rug.receiveShadow = true;
     this.scene.add(rug);
 
-    const rugInner = new THREE.Mesh(
-      new THREE.BoxGeometry(2.9, 0.024, 2.0),
-      new THREE.MeshStandardMaterial({ color: 0xe6b89c, roughness: 0.95 })
-    );
-    rugInner.position.set(0, 0.011, -0.5);
-    this.scene.add(rugInner);
+    // =========================================================================
+    // JANELA INTERATIVA (DIA/NOITE + CHUVA ANIMADA + FEIXE DE LUZ + POEIRA)
+    // =========================================================================
+    this.skyTextures = {
+      dayClear: createWindowSkyTexture(false, false),
+      dayRain: createWindowSkyTexture(false, true),
+      nightClear: createWindowSkyTexture(true, false),
+      nightRain: createWindowSkyTexture(true, true)
+    };
 
-    // JANELA COM CÉU DIA/NOITE (logo atrás da escrivaninha)
-    this.daySkyTex = createWindowSkyTexture(false);
-    this.nightSkyTex = createWindowSkyTexture(true);
-    this.windowPaneMat = new THREE.MeshBasicMaterial({ map: this.daySkyTex });
+    const windowGroup = new THREE.Group();
+    windowGroup.userData.interactId = 'window';
+
+    this.windowPaneMat = new THREE.MeshBasicMaterial({ map: this.skyTextures.dayClear });
     const windowGlass = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 1.45), this.windowPaneMat);
     windowGlass.position.set(0, 1.88, -3.17);
-    this.scene.add(windowGlass);
+    windowGroup.add(windowGlass);
+
+    // Camada animada de gotas de chuva no vidro
+    this.rainCanvas = document.createElement('canvas');
+    this.rainCanvas.width = 256;
+    this.rainCanvas.height = 160;
+    this.rainCtx = this.rainCanvas.getContext('2d');
+    this.rainTexture = new THREE.CanvasTexture(this.rainCanvas);
+    this.rainOverlayMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.28, 1.43),
+      new THREE.MeshBasicMaterial({ map: this.rainTexture, transparent: true, opacity: 0.88, depthWrite: false })
+    );
+    this.rainOverlayMesh.position.set(0, 1.88, -3.155);
+    this.rainOverlayMesh.visible = false;
+    windowGroup.add(this.rainOverlayMesh);
+
+    for (let i = 0; i < 42; i++) {
+      this.rainDrops.push({
+        x: Math.random() * 256,
+        y: Math.random() * 160,
+        len: 8 + Math.random() * 11,
+        speed: 120 + Math.random() * 130
+      });
+    }
 
     // Moldura da janela
     const frameParts = [
@@ -376,13 +470,48 @@ export class CozyRoomScene {
       [2.44, 0.08, 0.08, 0, 1.14, -3.15],
       [0.08, 1.52, 0.08, -1.18, 1.88, -3.15],
       [0.08, 1.52, 0.08, 1.18, 1.88, -3.15],
-      [0.05, 1.48, 0.06, 0, 1.88, -3.14],
-      [2.32, 0.05, 0.06, 0, 1.88, -3.14]
+      [0.05, 1.48, 0.06, 0, 1.88, -3.13],
+      [2.32, 0.05, 0.06, 0, 1.88, -3.13]
     ];
     for (const [w, h, d, x, y, z] of frameParts) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), woodMat);
       m.position.set(x, y, z);
-      this.scene.add(m);
+      windowGroup.add(m);
+    }
+
+    this.scene.add(windowGroup);
+    this.interactables.push(windowGroup);
+
+    // Feixe de luz volumétrica entrando pela janela
+    this.lightShaftMat = new THREE.MeshBasicMaterial({
+      map: createLightShaftTexture(),
+      color: 0xffe8a3,
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    this.lightShaft = new THREE.Mesh(new THREE.PlaneGeometry(2.15, 2.6), this.lightShaftMat);
+    this.lightShaft.position.set(0, 1.5, -2.25);
+    this.lightShaft.rotation.x = -0.68;
+    this.scene.add(this.lightShaft);
+
+    // Partículas de poeira iluminadas flutuando no feixe de luz
+    const dustGeo = new THREE.SphereGeometry(0.011, 5, 5);
+    const dustMat = new THREE.MeshBasicMaterial({ color: 0xfff7d6, transparent: true, opacity: 0.45 });
+    for (let i = 0; i < 20; i++) {
+      const mote = new THREE.Mesh(dustGeo, dustMat);
+      mote.userData = {
+        baseX: (Math.random() - 0.5) * 2.1,
+        baseY: 1.05 + Math.random() * 1.25,
+        baseZ: -2.9 + Math.random() * 1.4,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.35 + Math.random() * 0.45
+      };
+      mote.position.set(mote.userData.baseX, mote.userData.baseY, mote.userData.baseZ);
+      this.scene.add(mote);
+      this.dustParticles.push(mote);
     }
 
     // Cortinas suaves
@@ -395,30 +524,28 @@ export class CozyRoomScene {
 
     // ESCRIVANINHA + CADEIRA
     const deskGroup = new THREE.Group();
-    const deskTop = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.08, 0.92), lightWoodMat);
+    const deskTop = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.08, 0.94), lightWoodMat);
     deskTop.position.set(0, 0.78, -2.42);
     deskTop.castShadow = true;
     deskTop.receiveShadow = true;
     deskGroup.add(deskTop);
 
-    // Desk mat escuro
     const deskMat = new THREE.Mesh(
-      new THREE.BoxGeometry(1.15, 0.012, 0.56),
+      new THREE.BoxGeometry(1.18, 0.012, 0.56),
       new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 })
     );
     deskMat.position.set(0, 0.826, -2.32);
     deskGroup.add(deskMat);
 
-    // Pernas da escrivaninha
-    for (const [lx, lz] of [[-1.12, -2.8], [1.12, -2.8], [-1.12, -2.04], [1.12, -2.04]]) {
+    for (const [lx, lz] of [[-1.16, -2.8], [1.16, -2.8], [-1.16, -2.04], [1.16, -2.04]]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.76, 0.08), woodMat);
       leg.position.set(lx, 0.38, lz);
       deskGroup.add(leg);
     }
     this.scene.add(deskGroup);
-    this.colliders.push({ minX: -1.35, maxX: 1.35, minZ: -3.0, maxZ: -1.8 });
+    this.colliders.push({ minX: -1.4, maxX: 1.4, minZ: -3.0, maxZ: -1.8 });
 
-    // Cadeira aconchegante ao lado da mesa (deixando visão livre)
+    // Cadeira aconchegante ao lado
     const chairGroup = new THREE.Group();
     const chairMat = new THREE.MeshStandardMaterial({ color: 0x3b6e5c, roughness: 0.85 });
     const seat = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 0.52), chairMat);
@@ -429,14 +556,20 @@ export class CozyRoomScene {
     base.position.set(0.32, 0.22, -1.65);
     chairGroup.add(seat, back, base);
     chairGroup.rotation.y = -0.35;
-    chairGroup.position.set(0.55, 0, 0.15);
+    chairGroup.position.set(0.58, 0, 0.16);
     this.scene.add(chairGroup);
 
-    // ABAJUR DE MESA (canto esquerdo da escrivaninha)
+    // =========================================================================
+    // OBJETOS INTERATIVOS DA ESCRIVANINHA (7 TOTAL)
+    // =========================================================================
+
+    // 1) ABAJUR DE MESA CLICÁVEL (interactId: 'lamp')
+    const lampGroup = new THREE.Group();
+    lampGroup.userData.interactId = 'lamp';
     const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.08, 12), woodMat);
-    lampBase.position.set(-1.02, 0.86, -2.55);
+    lampBase.position.set(-1.05, 0.86, -2.55);
     const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.34, 8), darkMat);
-    lampStem.position.set(-1.02, 1.06, -2.55);
+    lampStem.position.set(-1.05, 1.06, -2.55);
     this.lampShadeMat = new THREE.MeshStandardMaterial({
       color: 0xfde68a,
       emissive: 0xffa726,
@@ -444,59 +577,91 @@ export class CozyRoomScene {
       roughness: 0.7
     });
     const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.24, 12, 1, true), this.lampShadeMat);
-    lampShade.position.set(-1.02, 1.28, -2.55);
-    this.scene.add(lampBase, lampStem, lampShade);
+    lampShade.position.set(-1.05, 1.28, -2.55);
+    lampGroup.add(lampBase, lampStem, lampShade);
+    this.scene.add(lampGroup);
+    this.interactables.push(lampGroup);
 
-    // =========================================================================
-    // 4 OBJETOS INTERATIVOS DA ESCRIVANINHA
-    // =========================================================================
-
-    // 1) COMPUTADOR (PC + Monitor + Teclado + Mouse)
+    // 2) COMPUTADOR COM MONITOR 3D DINÂMICO (interactId: 'pc')
     const pcGroup = new THREE.Group();
     pcGroup.userData.interactId = 'pc';
 
-    const monitorBody = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.46, 0.05), darkMat);
-    monitorBody.position.set(0, 1.16, -2.54);
+    const monitorBody = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.47, 0.05), darkMat);
+    monitorBody.position.set(0.06, 1.16, -2.54);
     monitorBody.castShadow = true;
     pcGroup.add(monitorBody);
 
+    this.monitorCanvas = document.createElement('canvas');
+    this.monitorCanvas.width = 384;
+    this.monitorCanvas.height = 240;
+    this.monitorCtx = this.monitorCanvas.getContext('2d');
+    this.monitorTexture = new THREE.CanvasTexture(this.monitorCanvas);
+
     const screenMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.7, 0.4),
-      new THREE.MeshBasicMaterial({ map: createExcelMonitorTexture() })
+      new THREE.PlaneGeometry(0.72, 0.41),
+      new THREE.MeshBasicMaterial({ map: this.monitorTexture })
     );
-    screenMesh.position.set(0, 1.16, -2.512);
+    screenMesh.position.set(0.06, 1.16, -2.512);
     pcGroup.add(screenMesh);
 
     const standNeck = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.06), darkMat);
-    standNeck.position.set(0, 0.9, -2.56);
+    standNeck.position.set(0.06, 0.9, -2.56);
     const standFoot = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.025, 0.18), darkMat);
-    standFoot.position.set(0, 0.835, -2.52);
+    standFoot.position.set(0.06, 0.835, -2.52);
     pcGroup.add(standNeck, standFoot);
 
-    // Teclado & Mouse 3D
     const kb3d = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.024, 0.16), darkMat);
-    kb3d.position.set(-0.04, 0.84, -2.25);
+    kb3d.position.set(0.0, 0.84, -2.25);
     const mouse3d = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.028, 0.11), darkMat);
-    mouse3d.position.set(0.28, 0.84, -2.25);
+    mouse3d.position.set(0.32, 0.84, -2.25);
     pcGroup.add(kb3d, mouse3d);
 
-    // Gabinete lateral com LED verde
     const tower = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.44, 0.42), darkMat);
-    tower.position.set(1.0, 1.04, -2.55);
+    tower.position.set(1.06, 1.04, -2.55);
     const led = new THREE.Mesh(
       new THREE.BoxGeometry(0.03, 0.015, 0.01),
       new THREE.MeshBasicMaterial({ color: 0x22c55e })
     );
-    led.position.set(1.0, 1.18, -2.338);
+    led.position.set(1.06, 1.18, -2.338);
     pcGroup.add(tower, led);
 
     this.scene.add(pcGroup);
     this.interactables.push(pcGroup);
 
-    // 2) XÍCARA DE CAFÉ COM FUMACINHA ANIMADA
+    // 3) RELÓGIO POMODORO DIGITAL 3D NA MESA (interactId: 'pomodoro')
+    const pomoGroup = new THREE.Group();
+    pomoGroup.userData.interactId = 'pomodoro';
+    pomoGroup.position.set(-0.56, 0.88, -2.52);
+    pomoGroup.rotation.y = 0.24;
+
+    const pomoBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.12, 0.09),
+      new THREE.MeshStandardMaterial({ color: 0x2c3442, roughness: 0.55 })
+    );
+    this.pomoCanvas = document.createElement('canvas');
+    this.pomoCanvas.width = 160;
+    this.pomoCanvas.height = 80;
+    this.pomoCtx = this.pomoCanvas.getContext('2d');
+    this.pomoTexture = new THREE.CanvasTexture(this.pomoCanvas);
+
+    const pomoScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.2, 0.088),
+      new THREE.MeshBasicMaterial({ map: this.pomoTexture })
+    );
+    pomoScreen.position.z = 0.047;
+    const pomoBtn = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.022, 0.018, 10),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.5 })
+    );
+    pomoBtn.position.set(0, 0.068, 0);
+    pomoGroup.add(pomoBody, pomoScreen, pomoBtn);
+    this.scene.add(pomoGroup);
+    this.interactables.push(pomoGroup);
+
+    // 4) XÍCARA DE CAFÉ COM FUMACINHA ANIMADA (interactId: 'coffee')
     const coffeeGroup = new THREE.Group();
     coffeeGroup.userData.interactId = 'coffee';
-    coffeeGroup.position.set(0.56, 0.82, -2.18);
+    coffeeGroup.position.set(0.58, 0.82, -2.18);
 
     const saucer = new THREE.Mesh(
       new THREE.CylinderGeometry(0.1, 0.08, 0.018, 14),
@@ -519,7 +684,6 @@ export class CozyRoomScene {
     );
     espresso.position.y = 0.126;
 
-    // Hitbox levemente maior para facilitar mira no celular
     const coffeeHit = new THREE.Mesh(
       new THREE.CylinderGeometry(0.14, 0.14, 0.24, 8),
       new THREE.MeshBasicMaterial({ visible: false })
@@ -527,12 +691,7 @@ export class CozyRoomScene {
     coffeeHit.position.y = 0.11;
     coffeeGroup.add(saucer, mug, handle, espresso, coffeeHit);
 
-    // Partículas de fumacinha subindo
-    const steamMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.42
-    });
+    const steamMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.42 });
     for (let i = 0; i < 6; i++) {
       const puff = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), steamMat.clone());
       puff.userData = {
@@ -548,10 +707,10 @@ export class CozyRoomScene {
     this.scene.add(coffeeGroup);
     this.interactables.push(coffeeGroup);
 
-    // 3) CADERNO DE ATALHOS (ao lado esquerdo do PC)
+    // 5) CADERNO DE ATALHOS (interactId: 'notebook')
     const notebookGroup = new THREE.Group();
     notebookGroup.userData.interactId = 'notebook';
-    notebookGroup.position.set(-0.62, 0.835, -2.2);
+    notebookGroup.position.set(-0.68, 0.835, -2.18);
     notebookGroup.rotation.y = 0.18;
 
     const nbCover = new THREE.Mesh(
@@ -563,20 +722,17 @@ export class CozyRoomScene {
       new THREE.MeshStandardMaterial({ color: 0xfffbeb, roughness: 0.9 })
     );
     nbPages.position.y = 0.008;
-    const nbSpine = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.014, 0.014, 0.26, 8),
-      darkMat
-    );
+    const nbSpine = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.26, 8), darkMat);
     nbSpine.rotation.x = Math.PI / 2;
     nbSpine.position.y = 0.022;
     notebookGroup.add(nbCover, nbPages, nbSpine);
     this.scene.add(notebookGroup);
     this.interactables.push(notebookGroup);
 
-    // 4) BLOQUINHO DE DESAFIOS (post-it amarelo na direita da mesa)
+    // 6) BLOQUINHO DE DESAFIOS (interactId: 'challenges')
     const notepadGroup = new THREE.Group();
     notepadGroup.userData.interactId = 'challenges';
-    notepadGroup.position.set(0.84, 0.836, -2.14);
+    notepadGroup.position.set(0.86, 0.836, -2.14);
     notepadGroup.rotation.y = -0.22;
 
     const padBase = new THREE.Mesh(
@@ -602,8 +758,6 @@ export class CozyRoomScene {
     // =========================================================================
     // MOBÍLIA ACONCHEGANTE DO QUARTO (CAMA, ESTANTE, PLANTA, PÔSTERES)
     // =========================================================================
-
-    // Cama arrumada (parede esquerda)
     const bedGroup = new THREE.Group();
     const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.34, 2.25), woodMat);
     bedFrame.position.set(-2.82, 0.17, 0.6);
@@ -636,7 +790,7 @@ export class CozyRoomScene {
     this.scene.add(bedGroup);
     this.colliders.push({ minX: -3.7, maxX: -1.9, minZ: -0.65, maxZ: 1.85 });
 
-    // Estante com livros coloridos + plantinha (parede direita)
+    // Estante com livros + planta
     const shelfGroup = new THREE.Group();
     const shelfBody = new THREE.Mesh(new THREE.BoxGeometry(0.46, 2.0, 1.35), woodMat);
     shelfBody.position.set(3.42, 1.0, 0.2);
@@ -655,8 +809,6 @@ export class CozyRoomScene {
         shelfGroup.add(book);
       }
     }
-
-    // Vaso de planta no topo da estante
     const pot = new THREE.Mesh(
       new THREE.CylinderGeometry(0.11, 0.08, 0.16, 10),
       new THREE.MeshStandardMaterial({ color: 0xc26d48, roughness: 0.8 })
@@ -671,7 +823,7 @@ export class CozyRoomScene {
     this.scene.add(shelfGroup);
     this.colliders.push({ minX: 2.95, maxX: 3.7, minZ: -0.6, maxZ: 1.0 });
 
-    // Pôsteres decorativos nas paredes
+    // Pôsteres
     const poster1 = new THREE.Mesh(
       new THREE.BoxGeometry(0.03, 0.92, 0.68),
       new THREE.MeshStandardMaterial({ map: createPosterTexture('#fef3c7', '#f59e0b', 'COZY STUDY', 'LO-FI BEATS') })
@@ -687,39 +839,316 @@ export class CozyRoomScene {
     this.scene.add(poster2);
   }
 
-  applyLightingMode(isNight) {
-    this.isNight = Boolean(isNight);
-    if (this.isNight) {
-      this.scene.background = new THREE.Color(0x0f172a);
-      this.hemiLight.color.setHex(0x64748b);
-      this.hemiLight.groundColor.setHex(0x1e293b);
-      this.hemiLight.intensity = 0.48;
-      this.sunLight.color.setHex(0x93c5fd);
-      this.sunLight.intensity = 0.28;
-      this.lampLight.intensity = 2.0;
-      this.lampShadeMat.emissiveIntensity = 1.2;
-      this.screenLight.intensity = 0.65;
-      this.windowPaneMat.map = this.nightSkyTex;
-    } else {
-      this.scene.background = new THREE.Color(0xdbeafe);
-      this.hemiLight.color.setHex(0xfff4e0);
-      this.hemiLight.groundColor.setHex(0x6b4f3a);
-      this.hemiLight.intensity = 0.92;
-      this.sunLight.color.setHex(0xffe6b3);
-      this.sunLight.intensity = 1.2;
-      this.lampLight.intensity = 0.45;
-      this.lampShadeMat.emissiveIntensity = 0.25;
-      this.screenLight.intensity = 0.2;
-      this.windowPaneMat.map = this.daySkyTex;
-    }
-    this.windowPaneMat.needsUpdate = true;
+  /* ========================================================================
+     MONITOR 3D DINÂMICO — ESPELHA A PLANILHA REAL EDITADA NO EXCEL
+     ======================================================================== */
+  updateMonitorFromExcel(workbook) {
+    const ctx = this.monitorCtx;
+    if (!ctx) return;
 
-    const iconEl = document.getElementById('day-night-icon');
-    const lblEl = document.getElementById('day-night-label');
-    if (iconEl) iconEl.textContent = this.isNight ? '🌙' : '☀️';
-    if (lblEl) lblEl.textContent = this.isNight ? 'Noite' : 'Dia';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 384, 240);
+
+    // Barra verde superior
+    ctx.fillStyle = '#217346';
+    ctx.fillRect(0, 0, 384, 28);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 12px sans-serif';
+    const title = workbook ? `${workbook.name}.xlsx — Excel` : 'Excel — Sem pasta aberta';
+    ctx.fillText(title.slice(0, 44), 10, 18);
+
+    // Ribbon
+    ctx.fillStyle = '#f3f3f3';
+    ctx.fillRect(0, 28, 384, 22);
+    ctx.fillStyle = '#d4d4d4';
+    ctx.fillRect(0, 50, 384, 1);
+
+    const sheet = workbook?.sheets?.[workbook.activeSheetIndex] || null;
+    if (!sheet) {
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(0, 51, 384, 170);
+      ctx.fillStyle = '#475569';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText('Nenhuma pasta aberta', 112, 140);
+    } else {
+      const colW = 72;
+      const rowH = 24;
+      const startX = 24;
+      const startY = 52;
+
+      // Cabeçalho colunas A..E
+      ctx.fillStyle = '#eef2f6';
+      ctx.fillRect(0, startY, 384, 18);
+      ctx.fillStyle = '#475569';
+      ctx.font = 'bold 10px monospace';
+      for (let c = 0; c < 5; c++) {
+        ctx.fillText(String.fromCharCode(65 + c), startX + c * colW + 30, startY + 13);
+      }
+
+      // Linhas 1..6 reais da planilha
+      for (let r = 1; r <= 6; r++) {
+        const y = startY + 18 + (r - 1) * rowH;
+        ctx.fillStyle = '#eef2f6';
+        ctx.fillRect(0, y, startX, rowH);
+        ctx.fillStyle = '#475569';
+        ctx.font = 'bold 9px monospace';
+        ctx.fillText(String(r), 8, y + 15);
+
+        for (let c = 0; c < 5; c++) {
+          const x = startX + c * colW;
+          const cellId = `${String.fromCharCode(65 + c)}${r}`;
+          const style = sheet.styles?.[cellId] || {};
+
+          if (style.bg) {
+            ctx.fillStyle = style.bg;
+            ctx.fillRect(x, y, colW, rowH);
+          }
+
+          ctx.strokeStyle = '#d8dee6';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x, y, colW, rowH);
+
+          const ev = evaluateCell(cellId, sheet);
+          let text = ev.ok ? String(ev.value ?? '') : ev.error;
+          if (ev.ok && style.currency && text !== '') {
+            const n = parsePtBrNumber(text);
+            if (!Number.isNaN(n)) text = formatPtBrNumber(n, { currency: true });
+          }
+
+          if (text) {
+            ctx.fillStyle = style.color || '#1f2328';
+            ctx.font = `${style.bold ? 'bold ' : ''}10px sans-serif`;
+            ctx.fillText(text.slice(0, 11), x + 4, y + 15);
+          }
+        }
+      }
+    }
+
+    // Barra inferior com nome da aba ativa
+    ctx.fillStyle = '#217346';
+    ctx.fillRect(0, 220, 384, 20);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText(sheet ? `Aba: ${sheet.name}  |  Zoom: ${sheet.zoom || 100}%` : 'Pronto', 10, 234);
+
+    this.monitorTexture.needsUpdate = true;
   }
 
+  /* ========================================================================
+     ILUMINAÇÃO DIA/NOITE, CLIMA (CHUVA), ABAJUR E MODO ECONÔMICO
+     ======================================================================== */
+  applyLightingAndWeather() {
+    const key = this.isNight
+      ? (this.isRaining ? 'nightRain' : 'nightClear')
+      : (this.isRaining ? 'dayRain' : 'dayClear');
+
+    this.windowPaneMat.map = this.skyTextures[key];
+    this.windowPaneMat.needsUpdate = true;
+    this.rainOverlayMesh.visible = this.isRaining;
+
+    if (this.isNight) {
+      this.scene.background = new THREE.Color(this.isRaining ? 0x0a1020 : 0x0f172a);
+      this.hemiLight.color.setHex(0x64748b);
+      this.hemiLight.groundColor.setHex(0x1e293b);
+      this.hemiLight.intensity = this.isRaining ? 0.36 : 0.48;
+      this.sunLight.color.setHex(0x93c5fd);
+      this.sunLight.intensity = this.isRaining ? 0.14 : 0.32;
+      this.screenLight.intensity = 0.72;
+      this.lightShaftMat.color.setHex(0x93c5fd);
+      this.lightShaftMat.opacity = this.isRaining ? 0.08 : 0.22;
+    } else {
+      this.scene.background = new THREE.Color(this.isRaining ? 0x94a3b8 : 0xdbeafe);
+      this.hemiLight.color.setHex(this.isRaining ? 0xcbd5e1 : 0xfff4e0);
+      this.hemiLight.groundColor.setHex(0x6b4f3a);
+      this.hemiLight.intensity = this.isRaining ? 0.68 : 0.94;
+      this.sunLight.color.setHex(this.isRaining ? 0xcbd5e1 : 0xffe6b3);
+      this.sunLight.intensity = this.isRaining ? 0.45 : 1.25;
+      this.screenLight.intensity = 0.24;
+      this.lightShaftMat.color.setHex(0xffe8a3);
+      this.lightShaftMat.opacity = this.isRaining ? 0.06 : 0.46;
+    }
+
+    // Abajur independente
+    this.lampLight.intensity = this.lampOn ? (this.isNight ? 2.15 : 0.85) : 0;
+    this.lampShadeMat.emissiveIntensity = this.lampOn ? (this.isNight ? 1.25 : 0.55) : 0.04;
+
+    // Atualiza HUD
+    const dnIcon = document.getElementById('day-night-icon');
+    const dnLbl = document.getElementById('day-night-label');
+    if (dnIcon) dnIcon.textContent = this.isNight ? '🌙' : '☀️';
+    if (dnLbl) dnLbl.textContent = this.isNight ? 'Noite' : 'Dia';
+
+    const wIcon = document.getElementById('weather-icon');
+    const wLbl = document.getElementById('weather-label');
+    if (wIcon) wIcon.textContent = this.isRaining ? '🌧️' : '🌤️';
+    if (wLbl) wLbl.textContent = this.isRaining ? 'Chuva' : 'Limpo';
+  }
+
+  applyEcoMode(enabled, showToast = true) {
+    this.ecoMode = Boolean(enabled);
+    try {
+      localStorage.setItem(ECO_STORAGE_KEY, this.ecoMode ? '1' : '0');
+    } catch {
+      // ignora
+    }
+
+    if (this.renderer) {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.ecoMode ? 1 : 1.5));
+      this.renderer.shadowMap.enabled = !this.ecoMode;
+      this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    }
+    this.lightShaft.visible = !this.ecoMode;
+    for (const m of this.dustParticles) m.visible = !this.ecoMode;
+
+    const btn = document.getElementById('btn-eco-mode');
+    const icon = document.getElementById('eco-icon');
+    const lbl = document.getElementById('eco-label');
+    btn?.setAttribute('aria-pressed', String(this.ecoMode));
+    if (icon) icon.textContent = this.ecoMode ? '🔋' : '⚡';
+    if (lbl) lbl.textContent = this.ecoMode ? 'Eco' : 'Alta';
+
+    if (showToast) {
+      this.showRoomToast(
+        this.ecoMode
+          ? 'Modo Econômico ativado · Menos bateria e mais FPS 🔋'
+          : 'Qualidade Alta ativada · Sombras e luz volumétrica ⚡'
+      );
+    }
+  }
+
+  /* ========================================================================
+     TIMER POMODORO NA MESA (3D + HUD + EXCEL)
+     ======================================================================== */
+  formatTime(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  redrawPomodoroClock() {
+    const str = this.formatTime(this.pomodoro.remaining);
+
+    // Atualiza texto 3D no relógio da mesa
+    const ctx = this.pomoCtx;
+    if (ctx) {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, 160, 80);
+      ctx.strokeStyle = this.pomodoro.mode === 'focus' ? '#22c55e' : '#f59e0b';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(4, 4, 152, 72);
+
+      ctx.fillStyle = this.pomodoro.mode === 'focus' ? '#4ade80' : '#fbbf24';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(this.pomodoro.mode === 'focus' ? 'FOCO' : 'PAUSA', 80, 22);
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 34px monospace';
+      ctx.fillText(str, 80, 60);
+      this.pomoTexture.needsUpdate = true;
+    }
+
+    // Atualiza HUD do Quarto 3D, Barra do Excel e Popover
+    const roomEl = document.getElementById('room-pomo-time');
+    const pcEl = document.getElementById('pc-pomo-time');
+    const pcBtn = document.getElementById('btn-pc-pomodoro');
+    const bigEl = document.getElementById('pomo-big-time');
+    const badgeEl = document.getElementById('pomo-mode-badge');
+    const startBtn = document.getElementById('btn-pomo-start');
+
+    if (roomEl) roomEl.textContent = str;
+    if (pcEl) pcEl.textContent = str;
+    pcBtn?.classList.toggle('running', this.pomodoro.running);
+    if (bigEl) bigEl.textContent = str;
+    if (badgeEl) {
+      badgeEl.textContent = this.pomodoro.mode === 'focus' ? 'Foco · 25 min' : 'Pausa · 5 min';
+      badgeEl.classList.toggle('break', this.pomodoro.mode === 'break');
+    }
+    if (startBtn) startBtn.textContent = this.pomodoro.running ? 'Pausar' : 'Iniciar';
+  }
+
+  bindPomodoroUi() {
+    const pop = document.getElementById('pomodoro-popover');
+    const btnRoom = document.getElementById('btn-room-pomodoro');
+    const btnPc = document.getElementById('btn-pc-pomodoro');
+
+    const togglePop = (e) => {
+      e?.stopPropagation();
+      this.audio.playClick();
+      document.getElementById('audio-popover')?.classList.add('hidden');
+      pop?.classList.toggle('hidden');
+      this.redrawPomodoroClock();
+    };
+
+    btnRoom?.addEventListener('click', togglePop);
+    btnPc?.addEventListener('click', togglePop);
+
+    document.addEventListener('pointerdown', (e) => {
+      if (!pop || pop.classList.contains('hidden')) return;
+      if (!pop.contains(e.target) && e.target !== btnRoom && e.target !== btnPc && !btnRoom?.contains(e.target) && !btnPc?.contains(e.target)) {
+        pop.classList.add('hidden');
+      }
+    });
+
+    document.getElementById('btn-pomo-start')?.addEventListener('click', () => {
+      this.audio.playClick();
+      this.togglePomodoroRun();
+    });
+
+    document.getElementById('btn-pomo-reset')?.addEventListener('click', () => {
+      this.audio.playClick();
+      this.stopPomodoroTimer();
+      this.pomodoro.remaining = this.pomodoro.mode === 'focus' ? 25 * 60 : 5 * 60;
+      this.redrawPomodoroClock();
+    });
+
+    document.getElementById('btn-pomo-switch')?.addEventListener('click', () => {
+      this.audio.playClick();
+      this.stopPomodoroTimer();
+      this.pomodoro.mode = this.pomodoro.mode === 'focus' ? 'break' : 'focus';
+      this.pomodoro.remaining = this.pomodoro.mode === 'focus' ? 25 * 60 : 5 * 60;
+      this.redrawPomodoroClock();
+    });
+  }
+
+  togglePomodoroRun() {
+    if (this.pomodoro.running) {
+      this.stopPomodoroTimer();
+    } else {
+      this.pomodoro.running = true;
+      this.pomodoro.intervalId = setInterval(() => {
+        if (this.pomodoro.remaining > 0) {
+          this.pomodoro.remaining -= 1;
+          this.redrawPomodoroClock();
+        } else {
+          this.stopPomodoroTimer();
+          this.audio.playPomodoroBell();
+          const nextMode = this.pomodoro.mode === 'focus' ? 'break' : 'focus';
+          this.pomodoro.mode = nextMode;
+          this.pomodoro.remaining = nextMode === 'focus' ? 25 * 60 : 5 * 60;
+          this.redrawPomodoroClock();
+          const msg = nextMode === 'break'
+            ? '🍅 Tempo de foco concluído! Faça uma pausa de 5 min e tome um café.'
+            : '🍅 Pausa finalizada! Pronto para mais 25 min de Excel.';
+          this.showRoomToast(msg);
+          this.excel.showToast(msg);
+        }
+      }, 1000);
+    }
+    this.redrawPomodoroClock();
+  }
+
+  stopPomodoroTimer() {
+    this.pomodoro.running = false;
+    if (this.pomodoro.intervalId) {
+      clearInterval(this.pomodoro.intervalId);
+      this.pomodoro.intervalId = null;
+    }
+  }
+
+  /* ========================================================================
+     HUD DO QUARTO 3D E INTERAÇÕES
+     ======================================================================== */
   bindRoomHud() {
     document.getElementById('btn-dismiss-portrait')?.addEventListener('click', () => {
       document.getElementById('portrait-guard')?.classList.add('dismissed');
@@ -727,8 +1156,27 @@ export class CozyRoomScene {
 
     document.getElementById('btn-day-night')?.addEventListener('click', () => {
       this.audio.playClick();
-      this.applyLightingMode(!this.isNight);
+      this.isNight = !this.isNight;
+      if (this.isNight) this.lampOn = true;
+      this.applyLightingAndWeather();
       this.showRoomToast(this.isNight ? 'Modo Noite ativado · Abajur aceso 🌙' : 'Modo Dia ativado · Sol na janela ☀️');
+    });
+
+    document.getElementById('btn-weather')?.addEventListener('click', () => {
+      this.audio.playClick();
+      this.isRaining = !this.isRaining;
+      this.applyLightingAndWeather();
+      this.audio.setRainEnabled(this.isRaining);
+      this.showRoomToast(
+        this.isRaining
+          ? 'Chuva na janela ativada · Som ambiente suave 🌧️'
+          : 'Tempo limpo novamente 🌤️'
+      );
+    });
+
+    document.getElementById('btn-eco-mode')?.addEventListener('click', () => {
+      this.audio.playClick();
+      this.applyEcoMode(!this.ecoMode, true);
     });
   }
 
@@ -745,7 +1193,7 @@ export class CozyRoomScene {
   handleObjectInteract(id) {
     if (id === 'pc') {
       this.audio.playClick();
-      this.enterPcMode();
+      this.enterPcMode(false);
     } else if (id === 'coffee') {
       this.audio.playCoffeeSip();
       this.controls.triggerSipAnimation();
@@ -754,6 +1202,21 @@ export class CozyRoomScene {
       this.book.open();
     } else if (id === 'challenges') {
       this.challenges.openModal();
+    } else if (id === 'lamp') {
+      this.audio.playLampSwitch();
+      this.lampOn = !this.lampOn;
+      this.applyLightingAndWeather();
+      this.showRoomToast(this.lampOn ? 'Abajur ligado 💡' : 'Abajur desligado');
+    } else if (id === 'window') {
+      this.audio.playClick();
+      this.isNight = !this.isNight;
+      if (this.isNight) this.lampOn = true;
+      this.applyLightingAndWeather();
+      this.showRoomToast(this.isNight ? 'Anoiteceu lá fora 🌙' : 'Amanheceu lá fora ☀️');
+    } else if (id === 'pomodoro') {
+      this.audio.playClick();
+      document.getElementById('pomodoro-popover')?.classList.remove('hidden');
+      this.redrawPomodoroClock();
     }
   }
 
@@ -767,23 +1230,60 @@ export class CozyRoomScene {
   }
 
   /* ========================================================================
-     TRANSIÇÃO QUARTO 3D <-> PC EXCEL (REGRA CRÍTICA: PAUSE/RESUME WEBGL)
+     TRANSIÇÃO CINEMATOGRÁFICA SENTAR <-> LEVANTAR (PAUSA TOTAL DO WEBGL)
      ======================================================================== */
-  enterPcMode() {
-    this.pause();
-    this.controls.setEnabled(false);
-    document.getElementById('room-view')?.classList.add('hidden');
-    document.getElementById('excel-view')?.classList.remove('hidden');
-    this.excel.onFocusEnter();
+  enterPcMode(instant = false) {
+    // Salva pose atual em pé
+    this.standingPose = {
+      pos: this.camera.position.clone(),
+      yaw: this.controls.yaw,
+      pitch: this.controls.pitch
+    };
+
+    const finishEnter = () => {
+      this.pause();
+      this.controls.setEnabled(false);
+      document.getElementById('room-view')?.classList.add('hidden');
+      document.getElementById('excel-view')?.classList.remove('hidden');
+      this.excel.onFocusEnter();
+    };
+
+    if (instant || this.isPaused) {
+      finishEnter();
+      return;
+    }
+
+    // Animação suave da câmera sentando diante do monitor
+    this.controls.startCameraTween({
+      toPos: { x: 0.06, y: 1.18, z: -1.62 },
+      toYaw: 0,
+      toPitch: -0.02,
+      duration: 0.36,
+      onComplete: finishEnter
+    });
   }
 
   exitPcMode() {
+    this.updateMonitorFromExcel(this.excel.workbook);
     this.input.hideKeyboard();
     this.input.setTrackpadActive(false);
     document.getElementById('excel-view')?.classList.add('hidden');
     document.getElementById('room-view')?.classList.remove('hidden');
-    this.controls.setEnabled(true);
     this.resume();
+
+    // Retoma a partir da tela do PC e levanta suavemente para a posição em pé
+    this.camera.position.set(0.06, 1.18, -1.62);
+    this.controls.yaw = 0;
+    this.controls.pitch = -0.02;
+    this.controls.startCameraTween({
+      toPos: this.standingPose.pos,
+      toYaw: this.standingPose.yaw,
+      toPitch: this.standingPose.pitch,
+      duration: 0.34,
+      onComplete: () => {
+        this.controls.setEnabled(true);
+      }
+    });
   }
 
   pause() {
@@ -815,6 +1315,8 @@ export class CozyRoomScene {
 
       this.controls.update(dt);
       this.animateSteam(dt);
+      if (!this.ecoMode) this.animateDust(dt);
+      if (this.isRaining) this.animateRain(dt);
       this.renderer?.render(this.scene, this.camera);
     };
     this.rafId = requestAnimationFrame(tick);
@@ -827,10 +1329,44 @@ export class CozyRoomScene {
       puff.position.y = 0.14 + p * 0.24;
       puff.position.x = puff.userData.offsetX + Math.sin(p * Math.PI * 2) * 0.018;
       puff.position.z = puff.userData.offsetZ + Math.cos(p * Math.PI * 2) * 0.012;
-      const scale = 0.65 + p * 1.15;
-      puff.scale.setScalar(scale);
+      puff.scale.setScalar(0.65 + p * 1.15);
       puff.material.opacity = Math.sin(p * Math.PI) * 0.44;
     }
+  }
+
+  animateDust(dt) {
+    for (const m of this.dustParticles) {
+      m.userData.phase += dt * m.userData.speed;
+      const p = m.userData.phase;
+      m.position.x = m.userData.baseX + Math.sin(p) * 0.07;
+      m.position.y = m.userData.baseY + Math.cos(p * 0.7) * 0.05;
+    }
+  }
+
+  animateRain(dt) {
+    this.rainTickAccum += dt;
+    if (this.ecoMode && this.rainTickAccum < 0.05) return;
+    const stepDt = this.rainTickAccum;
+    this.rainTickAccum = 0;
+
+    const ctx = this.rainCtx;
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 256, 160);
+    ctx.strokeStyle = this.isNight ? 'rgba(186, 230, 253, 0.55)' : 'rgba(226, 232, 240, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (const d of this.rainDrops) {
+      d.y += d.speed * stepDt;
+      d.x -= d.speed * 0.14 * stepDt;
+      if (d.y > 165) {
+        d.y = -d.len;
+        d.x = Math.random() * 270;
+      }
+      ctx.moveTo(d.x, d.y);
+      ctx.lineTo(d.x - 2.2, d.y + d.len);
+    }
+    ctx.stroke();
+    this.rainTexture.needsUpdate = true;
   }
 }
 

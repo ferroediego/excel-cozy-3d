@@ -47,9 +47,21 @@
           <span id="day-night-icon">☀️</span>
           <span id="day-night-label">Dia</span>
         </button>
-        <button type="button" id="btn-audio-popover" class="hud-pill" title="Música e Volume">
+        <button type="button" id="btn-weather" class="hud-pill" title="Alternar Clima (Limpo / Chuva)">
+          <span id="weather-icon">🌤️</span>
+          <span id="weather-label">Limpo</span>
+        </button>
+        <button type="button" id="btn-eco-mode" class="hud-pill" title="Alternar Qualidade Alta / Modo Econômico" aria-pressed="false">
+          <span id="eco-icon">⚡</span>
+          <span id="eco-label">Alta</span>
+        </button>
+        <button type="button" id="btn-room-pomodoro" class="hud-pill" title="Timer Pomodoro na Mesa">
+          <span>🍅</span>
+          <span id="room-pomo-time">25:00</span>
+        </button>
+        <button type="button" id="btn-audio-popover" class="hud-pill" title="Música, Chuva e Volume">
           <span id="hud-audio-icon">🎵</span>
-          <span>Música</span>
+          <span>Áudio</span>
         </button>
         <button type="button" id="btn-hud-book" class="hud-pill" title="Caderno de Atalhos">
           <span>📖</span>
@@ -111,6 +123,7 @@
       </div>
 
       <div class="excel-top-tools">
+        <button type="button" id="btn-pc-pomodoro" class="top-pomo-pill" title="Timer Pomodoro">🍅 <span id="pc-pomo-time">25:00</span></button>
         <button type="button" id="btn-ribbon-options" class="top-tool-btn" title="Opções de Exibição da Faixa de Opções" aria-label="Opções de Exibição da Faixa de Opções">⌤</button>
         <button type="button" id="btn-pc-audio" class="top-tool-btn" title="Música e Volume">🎵</button>
         <button type="button" id="btn-pc-book" class="top-tool-btn" title="Caderno de Atalhos">📖</button>
@@ -279,9 +292,9 @@
   <!-- ======================================================================
        MODAIS COMPARTILHADOS (CADERNO DE ATALHOS, BLOQUINHO E ÁUDIO)
        ====================================================================== -->
-  <!-- Popover de Áudio -->
-  <div id="audio-popover" class="audio-popover hidden" role="dialog" aria-label="Controles de música e áudio">
-    <div class="popover-title">Áudio & Música Ambiente</div>
+  <!-- Popover de Áudio (Música + Chuva + Efeitos) -->
+  <div id="audio-popover" class="audio-popover hidden" role="dialog" aria-label="Controles de música, chuva e áudio">
+    <div class="popover-title">Áudio & Atmosfera Cozy</div>
     <div class="audio-row">
       <button type="button" id="btn-bgm-toggle" class="excel-primary-btn">Ligar Música</button>
       <button type="button" id="btn-sfx-toggle" class="excel-secondary-btn">Efeitos: ON</button>
@@ -291,11 +304,34 @@
       <span id="bgm-volume-pct">35%</span>
     </label>
     <input type="range" id="bgm-volume-slider" min="0" max="100" step="5" value="35" />
+
+    <div class="audio-divider"></div>
+    <div class="audio-rain-row">
+      <button type="button" id="btn-rain-audio" class="excel-secondary-btn" aria-pressed="false">🌧️ Chuva: OFF</button>
+      <span id="rain-volume-pct" class="audio-mini-pct">35%</span>
+    </div>
+    <input type="range" id="rain-volume-slider" min="0" max="100" step="5" value="35" aria-label="Volume da chuva" />
+
+    <div class="audio-divider"></div>
     <div class="audio-file-row">
       <button type="button" id="btn-pick-audio" class="audio-pick-btn">📂 Trocar faixa (MP3 local)</button>
       <input type="file" id="audio-file-input" accept="audio/*" class="hidden" />
       <span id="bgm-track-name" class="audio-track-name">desk_by_the_window.mp3</span>
     </div>
+  </div>
+
+  <!-- Popover do Timer Pomodoro -->
+  <div id="pomodoro-popover" class="pomodoro-popover hidden" role="dialog" aria-label="Timer Pomodoro de Estudos">
+    <div class="popover-title">🍅 Pomodoro na Mesa</div>
+    <div class="pomo-display-box">
+      <span id="pomo-mode-badge" class="pomo-mode-badge">Foco · 25 min</span>
+      <div id="pomo-big-time" class="pomo-big-time">25:00</div>
+    </div>
+    <div class="pomo-btn-row">
+      <button type="button" id="btn-pomo-start" class="excel-primary-btn">Iniciar</button>
+      <button type="button" id="btn-pomo-reset" class="excel-secondary-btn">Reiniciar</button>
+    </div>
+    <button type="button" id="btn-pomo-switch" class="audio-pick-btn">Alternar Foco (25m) / Pausa (5m)</button>
   </div>
 
   <!-- Caderno de Atalhos -->

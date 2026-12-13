@@ -1,6 +1,7 @@
 /**
- * controls3d.js — Movimentação 1ª Pessoa Mobile (Joystick Virtual + Arrastar Câmera + Raycast)
- * Suporte completo a multi-touch (andar e girar câmera ao mesmo tempo) e fallback WASD em desktop.
+ * controls3d.js (V2) — Movimentação 1ª Pessoa Mobile + Transição Cinematográfica Sentar/Levantar
+ * Suporte a multi-touch (joystick + câmera simultâneos), colisão AABB, raycast de 7 objetos
+ * (PC, Café, Caderno, Bloquinho, Abajur, Janela e Pomodoro) e animação suave de gole de café.
  */
 
 import * as THREE from 'three';
@@ -9,7 +10,10 @@ const INTERACT_LABELS = {
   pc: 'Computador · Abrir Excel',
   coffee: 'Xícara de Café · Tomar gole',
   notebook: 'Caderno de Atalhos',
-  challenges: 'Bloquinho de Desafios'
+  challenges: 'Bloquinho de Desafios',
+  lamp: 'Abajur de Mesa · Ligar/Desligar',
+  window: 'Janela · Alternar Dia/Noite',
+  pomodoro: 'Timer Pomodoro · Abrir'
 };
 
 export class FirstPersonControls3D {
@@ -21,7 +25,7 @@ export class FirstPersonControls3D {
 
     this.enabled = true;
     this.yaw = 0;
-    this.pitch = -0.16;
+    this.pitch = -0.15;
     this.eyeHeight = 1.54;
     this.moveSpeed = 2.35;
 
@@ -38,13 +42,16 @@ export class FirstPersonControls3D {
 
     // Raycast central
     this.raycaster = new THREE.Raycaster();
-    this.raycaster.far = 4.2;
+    this.raycaster.far = 4.6;
     this.centerNdc = new THREE.Vector2(0, 0);
     this.currentTargetId = null;
 
     // Animação aconchegante de beber café
     this.sipTimer = 0;
     this.sipDuration = 0.9;
+
+    // Transição suave de câmera (sentar / levantar do PC)
+    this.cameraTween = null;
 
     this.dom = {
       joyZone: document.getElementById('joystick-zone'),
@@ -77,7 +84,23 @@ export class FirstPersonControls3D {
     this.sipTimer = this.sipDuration;
   }
 
-  /** Direciona suavemente a mira para um ponto no mundo (útil para testes/acessibilidade) */
+  /** Inicia uma transição suave de câmera (ease-out cúbico) */
+  startCameraTween({ toPos, toYaw, toPitch, duration = 0.38, onComplete = null }) {
+    this.setEnabled(false);
+    this.cameraTween = {
+      fromPos: this.camera.position.clone(),
+      toPos: new THREE.Vector3(toPos.x, toPos.y, toPos.z),
+      fromYaw: this.yaw,
+      toYaw,
+      fromPitch: this.pitch,
+      toPitch,
+      elapsed: 0,
+      duration,
+      onComplete
+    };
+  }
+
+  /** Direciona suavemente a mira para um ponto no mundo */
   lookAtWorldPoint(x, y, z) {
     const dx = x - this.camera.position.x;
     const dy = y - this.camera.position.y;
@@ -147,7 +170,7 @@ export class FirstPersonControls3D {
       this.onInteract?.(this.currentTargetId);
     });
 
-    // 4) Fallback Desktop (WASD + E) apenas quando no quarto 3D
+    // 4) Fallback Desktop (WASD + E)
     window.addEventListener('keydown', (e) => {
       if (!this.enabled) return;
       const k = e.key.toLowerCase();
@@ -197,9 +220,29 @@ export class FirstPersonControls3D {
   }
 
   update(dt) {
+    // 1) Atualiza transição cinematográfica de sentar/levantar se ativa
+    if (this.cameraTween) {
+      const tw = this.cameraTween;
+      tw.elapsed = Math.min(tw.duration, tw.elapsed + dt);
+      const rawT = tw.elapsed / tw.duration;
+      const ease = 1 - Math.pow(1 - rawT, 3);
+
+      this.camera.position.lerpVectors(tw.fromPos, tw.toPos, ease);
+      this.yaw = tw.fromYaw + (tw.toYaw - tw.fromYaw) * ease;
+      this.pitch = tw.fromPitch + (tw.toPitch - tw.fromPitch) * ease;
+      this.applyCameraRotation();
+
+      if (tw.elapsed >= tw.duration) {
+        const done = tw.onComplete;
+        this.cameraTween = null;
+        done?.();
+      }
+      return;
+    }
+
     if (!this.enabled) return;
 
-    // Movimento combinado (joystick + WASD)
+    // 2) Movimento combinado (joystick + WASD)
     let moveX = this.joyVec.x;
     let moveZ = this.joyVec.y;
     if (this.keys.has('w') || this.keys.has('arrowup')) moveZ -= 1;
@@ -216,7 +259,6 @@ export class FirstPersonControls3D {
       const sinY = Math.sin(this.yaw);
       const cosY = Math.cos(this.yaw);
 
-      // Frente da câmera em Three.js é (-sinY, -cosY)
       const worldDx = (nx * cosY + nz * sinY) * this.moveSpeed * dt;
       const worldDz = (-nx * sinY + nz * cosY) * this.moveSpeed * dt;
 
@@ -231,7 +273,7 @@ export class FirstPersonControls3D {
       }
     }
 
-    // Animação suave de tomar café
+    // 3) Animação suave de tomar café
     if (this.sipTimer > 0) {
       this.sipTimer = Math.max(0, this.sipTimer - dt);
       const t = 1 - this.sipTimer / this.sipDuration;
@@ -247,7 +289,6 @@ export class FirstPersonControls3D {
   }
 
   collides(x, z) {
-    // Limites internos do quarto
     if (x < -3.1 || x > 3.1 || z < -2.65 || z > 2.65) return true;
     const r = 0.34;
     for (const box of this.colliders) {

@@ -420,17 +420,89 @@ export class ChallengesManager {
       this.excel?.showToast('Arquivos e desafios restaurados ao estado inicial.');
     });
 
-    document.getElementById('btn-postit-collapse')?.addEventListener('click', () => {
+    document.getElementById('btn-postit-collapse')?.addEventListener('click', (e) => {
+      e.stopPropagation();
       this.audio?.playClick();
-      this.dom.postit?.classList.toggle('collapsed');
+      this.setPostitCollapsed(!this.dom.postit?.classList.contains('collapsed'));
     });
 
-    document.getElementById('btn-postit-close')?.addEventListener('click', () => {
+    document.getElementById('btn-postit-close')?.addEventListener('click', (e) => {
+      e.stopPropagation();
       this.audio?.playClick();
       this.state.activeChallengeId = null;
       this.saveState();
       this.renderPostit();
     });
+
+    this.bindPostitDrag();
+  }
+
+  setPostitCollapsed(collapsed) {
+    if (!this.dom.postit || this.dom.postit.classList.contains('hidden')) return;
+    this.dom.postit.classList.toggle('collapsed', Boolean(collapsed));
+    const btn = document.getElementById('btn-postit-collapse');
+    if (btn) btn.textContent = collapsed ? '▸' : '▾';
+  }
+
+  bindPostitDrag() {
+    const postit = this.dom.postit;
+    const header = postit?.querySelector('.postit-header');
+    const stage = document.getElementById('excel-sheet-stage');
+    if (!postit || !header || !stage) return;
+
+    let pointerId = null;
+    let startX = 0;
+    let startY = 0;
+    let origLeft = 0;
+    let origTop = 0;
+    let moved = false;
+
+    header.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      pointerId = e.pointerId;
+      moved = false;
+      header.setPointerCapture?.(e.pointerId);
+
+      const pRect = postit.getBoundingClientRect();
+      const sRect = stage.getBoundingClientRect();
+      origLeft = pRect.left - sRect.left;
+      origTop = pRect.top - sRect.top;
+      startX = e.clientX;
+      startY = e.clientY;
+    });
+
+    header.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== pointerId) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) > 6) {
+        moved = true;
+        postit.classList.add('dragging');
+      }
+      if (!moved) return;
+
+      const sRect = stage.getBoundingClientRect();
+      const maxL = Math.max(4, sRect.width - postit.offsetWidth - 4);
+      const maxT = Math.max(4, sRect.height - postit.offsetHeight - 4);
+      const nextL = Math.max(4, Math.min(maxL, origLeft + dx));
+      const nextT = Math.max(4, Math.min(maxT, origTop + dy));
+      postit.style.left = `${Math.round(nextL)}px`;
+      postit.style.top = `${Math.round(nextT)}px`;
+      postit.style.right = 'auto';
+    });
+
+    const endDrag = (e) => {
+      if (e.pointerId !== pointerId) return;
+      pointerId = null;
+      postit.classList.remove('dragging');
+      // 1 toque na pílula recolhida expande rapidamente
+      if (!moved && postit.classList.contains('collapsed')) {
+        this.audio?.playClick();
+        this.setPostitCollapsed(false);
+      }
+    };
+    header.addEventListener('pointerup', endDrag);
+    header.addEventListener('pointercancel', endDrag);
   }
 
   openModal() {
