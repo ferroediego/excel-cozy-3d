@@ -19,16 +19,63 @@ import {
   evaluateCell,
   parsePtBrNumber,
   formatPtBrNumber,
-  normalizeName
+  normalizeName,
+  shiftFormula
 } from './formula-engine.js';
 import {
   createExercBasicoWorkbook,
+  createDefaultExercSheetById,
+  migrateExercBasicoWorkbook,
   createListaDeFilmesTemplate
 } from './challenges.js';
 
 const FILES_STORAGE_KEY = 'excelCozy3d_files_v1';
 const COLS_COUNT = 26; // A..Z
 const ROWS_COUNT = 50; // 1..50
+
+export const NAMED_FILL_COLORS = [
+  { name: 'Sem Preenchimento', bg: '' },
+  { name: 'Azul, Ênfase 1, Mais Claro 80%', bg: '#d9e1f2' },
+  { name: 'Azul Claro', bg: '#00b0f0' },
+  { name: 'Verde Claro', bg: '#dcfce7' },
+  { name: 'Amarelo Claro', bg: '#fef08a' },
+  { name: 'Laranja Claro', bg: '#ffedd5' },
+  { name: 'Vermelho Claro', bg: '#fee2e2' },
+  { name: 'Cinza Claro', bg: '#e2e8f0' }
+];
+
+export const TABLE_STYLES = {
+  'light-1': {
+    id: 'light-1',
+    name: 'Estilo de Tabela Clara 1',
+    headerBg: '#ffffff',
+    headerColor: '#1f2328',
+    headerBorder: '#1f2328',
+    stripeBg: '#f2f2f2',
+    baseBg: '#ffffff',
+    borderColor: '#cbd5e1'
+  },
+  'light-5': {
+    id: 'light-5',
+    name: 'Estilo de Tabela Clara 5',
+    headerBg: '#ffffff',
+    headerColor: '#1f2328',
+    headerBorder: '#5b9bd5',
+    stripeBg: '#ddebf7',
+    baseBg: '#ffffff',
+    borderColor: '#9bc2e6'
+  },
+  'light-17': {
+    id: 'light-17',
+    name: 'Estilo de Tabela Clara 17',
+    headerBg: '#d9e1f2',
+    headerColor: '#1f2328',
+    headerBorder: '#4472c4',
+    stripeBg: '#edf2f8',
+    baseBg: '#ffffff',
+    borderColor: '#b4c6e7'
+  }
+};
 
 function deepClone(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -46,8 +93,12 @@ function createBlankWorkbook(name = 'Pasta1') {
         defaultRowHeight: 20,
         rowHeights: {},
         colWidths: {},
+        colWidthUnits: {},
         cells: {},
-        styles: {}
+        styles: {},
+        merges: [],
+        tables: [],
+        autoFittedCols: []
       }
     ]
   };
@@ -80,10 +131,20 @@ export class ExcelDesktopApp {
     };
     this.dragRange = null;
 
+    // AutoFill (alça âmbar quando ativo)
+    this.autoFillMode = false;
+    this.autoFillPreviewCells = [];
+
     // Edição de célula
     this.isEditing = false;
     this.editBuffer = '';
     this.clipboard = null;
+
+    // Edição inline do Nome da Tabela (Design da Tabela)
+    this.editingTableName = null; // null | { tableId, value, replaceOnFirst }
+
+    // Modal Localizar e Substituir (Ctrl+U)
+    this.findReplace = null; // null | { activeField: 'find'|'replace', find, replace, formatBg, formatBgName }
 
     // Histórico Undo/Redo
     this.undoStack = [];
@@ -113,6 +174,9 @@ export class ExcelDesktopApp {
       ribbon: document.getElementById('excel-ribbon'),
       ribbonBody: document.getElementById('ribbon-body'),
       ribbonOptionsMenu: document.getElementById('ribbon-options-menu'),
+      ribbonPopover: document.getElementById('ribbon-popover'),
+      tabTableDesign: document.getElementById('tab-table-design'),
+      btnAutoFill: document.getElementById('btn-autofill-mode'),
       namebox: document.getElementById('excel-namebox'),
       formulaDisplay: document.getElementById('excel-formula-display'),
       formulaText: document.getElementById('excel-formula-text'),
@@ -130,6 +194,15 @@ export class ExcelDesktopApp {
       backstage: document.getElementById('backstage-overlay'),
       backstageContent: document.getElementById('backstage-content'),
       contextMenu: document.getElementById('context-menu'),
+      findReplaceModal: document.getElementById('find-replace-modal'),
+      frFindField: document.getElementById('fr-find-field'),
+      frFindValue: document.getElementById('fr-find-value'),
+      frFindCursor: document.getElementById('fr-find-cursor'),
+      frReplaceField: document.getElementById('fr-replace-field'),
+      frReplaceValue: document.getElementById('fr-replace-value'),
+      frReplaceCursor: document.getElementById('fr-replace-cursor'),
+      frFormatSwatches: document.getElementById('fr-format-swatches'),
+      frFormatStatus: document.getElementById('fr-format-status'),
       dialog: document.getElementById('excel-dialog'),
       dialogTitle: document.getElementById('excel-dialog-title'),
       dialogLabel: document.getElementById('excel-dialog-label'),
@@ -140,7 +213,7 @@ export class ExcelDesktopApp {
   }
 
   /* ========================================================================
-     SISTEMA DE ARQUIVOS SIMULADO (localStorage)
+     SISTEMA DE ARQUIVOS SIMULADO (localStorage + Migração Segura V3)
      ======================================================================== */
   loadFiles() {
     const base = {
@@ -150,7 +223,11 @@ export class ExcelDesktopApp {
       const raw = localStorage.getItem(FILES_STORAGE_KEY);
       if (!raw) return base;
       const parsed = JSON.parse(raw);
-      return { ...base, ...parsed };
+      const merged = { ...base, ...parsed };
+      if (merged.Exerc_Basico_2016) {
+        merged.Exerc_Basico_2016 = migrateExercBasicoWorkbook(merged.Exerc_Basico_2016);
+      }
+      return merged;
     } catch {
       return base;
     }
@@ -172,9 +249,54 @@ export class ExcelDesktopApp {
     this.openWorkbookByName('Exerc_Basico_2016', false);
   }
 
+  /** Restaura apenas abas específicas de Exerc_Basico_2016 sem afetar as demais abas ou arquivos */
+  resetExercSheets(sheetIds = []) {
+    if (!sheetIds.length) return;
+    if (!this.files.Exerc_Basico_2016) {
+      this.files.Exerc_Basico_2016 = createExercBasicoWorkbook();
+    }
+
+    const replaceInWb = (wb) => {
+      if (!wb || !Array.isArray(wb.sheets)) return;
+      for (const id of sheetIds) {
+        const fresh = createDefaultExercSheetById(id);
+        if (!fresh) continue;
+        let idx = wb.sheets.findIndex((s) => s.id === id || normalizeName(s.name) === normalizeName(fresh.name));
+        if (idx < 0 && id === 'planilha2') {
+          idx = wb.sheets.findIndex((s) => normalizeName(s.name) === 'VENDASPORREGIAO');
+        }
+        if (idx >= 0) wb.sheets[idx] = fresh;
+        else wb.sheets.push(fresh);
+      }
+    };
+
+    replaceInWb(this.files.Exerc_Basico_2016);
+    this.persistFiles();
+
+    if (this.workbook && normalizeName(this.workbook.name.replace(/\.xlsx$/i, '')) === 'EXERC_BASICO_2016') {
+      replaceInWb(this.workbook);
+      this.activeCell = 'A1';
+      this.selection = { type: 'cell', cells: ['A1'], rangeStart: 'A1', rangeEnd: 'A1', rows: [], cols: [] };
+      this.editingTableName = null;
+      this.renderAll();
+    }
+  }
+
   getActiveSheet() {
     if (!this.workbook) return null;
-    return this.workbook.sheets[this.workbook.activeSheetIndex] || this.workbook.sheets[0] || null;
+    const sheet = this.workbook.sheets[this.workbook.activeSheetIndex] || this.workbook.sheets[0] || null;
+    if (sheet) {
+      if (!sheet.merges) sheet.merges = [];
+      if (!sheet.tables) sheet.tables = [];
+      if (!sheet.colWidthUnits) sheet.colWidthUnits = {};
+      if (!sheet.autoFittedCols) sheet.autoFittedCols = [];
+    }
+    return sheet;
+  }
+
+  getActiveSheetTableNames() {
+    const sheet = this.getActiveSheet();
+    return (sheet?.tables || []).map((t) => t.name).filter(Boolean);
   }
 
   onFocusEnter() {
@@ -204,6 +326,8 @@ export class ExcelDesktopApp {
     document.getElementById('btn-stand-up')?.addEventListener('click', () => {
       this.audio?.playClick();
       this.closeContextMenu();
+      this.closeRibbonPopover();
+      this.closeFindReplace();
       this.closeBackstage();
       this.onStandUp?.();
     });
@@ -213,6 +337,7 @@ export class ExcelDesktopApp {
     btnRibbonOpt?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.audio?.playClick();
+      this.closeRibbonPopover();
       this.dom.ribbonOptionsMenu?.classList.toggle('hidden');
     });
 
@@ -225,22 +350,17 @@ export class ExcelDesktopApp {
       });
     });
 
-    // Guias da Faixa de Opções
+    // Guias da Faixa de Opções (incluindo guia contextual Design da Tabela)
     document.querySelectorAll('.ribbon-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
         this.audio?.playClick();
+        this.closeRibbonPopover();
         const id = tab.getAttribute('data-tab');
         if (id === 'arquivo') {
           this.openBackstage('abrir');
           return;
         }
-        this.activeTab = id;
-        document.querySelectorAll('.ribbon-tab').forEach((t) => {
-          const active = t.getAttribute('data-tab') === id;
-          t.classList.toggle('active', active);
-          t.setAttribute('aria-selected', String(active));
-        });
-        this.renderRibbonBody();
+        this.setActiveTab(id);
       });
     });
 
@@ -248,6 +368,7 @@ export class ExcelDesktopApp {
     this.dom.formulaDisplay?.addEventListener('click', () => {
       if (!this.workbook) return;
       this.audio?.playClick();
+      this.editingTableName = null;
       this.startCellEditing(true);
       this.inputOverlay?.showKeyboard();
     });
@@ -262,10 +383,18 @@ export class ExcelDesktopApp {
       this.commitCellEditing();
     });
 
+    // Botão AutoFill (alterna a alça entre Seleção Verde e AutoFill Âmbar)
+    this.dom.btnAutoFill?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.audio?.playClick();
+      this.setAutoFillMode(!this.autoFillMode);
+    });
+
     // Botão dedicado de Clique Direito (Mouse Híbrido)
     document.getElementById('btn-right-click')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.audio?.playClick();
+      this.closeRibbonPopover();
       const rect = e.currentTarget.getBoundingClientRect();
       this.openContextMenuForSelection(Math.min(rect.left, window.innerWidth - 190), rect.bottom + 4);
     });
@@ -298,8 +427,8 @@ export class ExcelDesktopApp {
       this.openDialog({
         title: 'Zoom',
         label: 'Porcentagem de zoom (50 a 200):',
-        initialValue: '100',
-        hint: 'Digite 100 no mini-teclado e clique em OK.',
+        initialValue: String(this.getActiveSheet()?.zoom || 100),
+        hint: 'Digite o valor (ex.: 100 ou 90) no mini-teclado e clique em OK.',
         numericOnly: true,
         onConfirm: (val) => {
           const num = parseInt(val, 10);
@@ -343,6 +472,28 @@ export class ExcelDesktopApp {
     document.getElementById('excel-dialog-cancel')?.addEventListener('click', () => this.closeDialog());
     document.getElementById('excel-dialog-ok')?.addEventListener('click', () => this.confirmDialog());
 
+    // Modal Localizar e Substituir (Ctrl+U)
+    document.getElementById('btn-fr-close')?.addEventListener('click', () => this.closeFindReplace());
+    document.getElementById('btn-fr-cancel')?.addEventListener('click', () => this.closeFindReplace());
+    document.getElementById('btn-fr-replace-all')?.addEventListener('click', () => {
+      this.audio?.playClick();
+      this.executeReplaceAll();
+    });
+    this.dom.frFindField?.addEventListener('click', () => {
+      if (!this.findReplace) return;
+      this.audio?.playClick();
+      this.findReplace.activeField = 'find';
+      this.renderFindReplaceModal();
+      this.inputOverlay?.showKeyboard();
+    });
+    this.dom.frReplaceField?.addEventListener('click', () => {
+      if (!this.findReplace) return;
+      this.audio?.playClick();
+      this.findReplace.activeField = 'replace';
+      this.renderFindReplaceModal();
+      this.inputOverlay?.showKeyboard();
+    });
+
     // Fecha menus suspensos ao clicar fora
     document.addEventListener('pointerdown', (e) => {
       if (this.dom.contextMenu && !this.dom.contextMenu.classList.contains('hidden')) {
@@ -355,7 +506,31 @@ export class ExcelDesktopApp {
           this.dom.ribbonOptionsMenu.classList.add('hidden');
         }
       }
+      if (this.dom.ribbonPopover && !this.dom.ribbonPopover.classList.contains('hidden')) {
+        if (!this.dom.ribbonPopover.contains(e.target) && !e.target.closest?.('.rb-btn') && !e.target.closest?.('.xl-filter-btn')) {
+          this.closeRibbonPopover();
+        }
+      }
     });
+  }
+
+  setActiveTab(id) {
+    this.activeTab = id;
+    document.querySelectorAll('.ribbon-tab').forEach((t) => {
+      const active = t.getAttribute('data-tab') === id;
+      t.classList.toggle('active', active);
+      t.setAttribute('aria-selected', String(active));
+    });
+    this.renderRibbonBody();
+  }
+
+  setAutoFillMode(flag) {
+    this.autoFillMode = Boolean(flag);
+    this.dom.btnAutoFill?.setAttribute('aria-pressed', String(this.autoFillMode));
+    this.renderGrid();
+    if (this.autoFillMode) {
+      this.showToast('AutoFill ativo: arraste a alça âmbar para preencher!');
+    }
   }
 
   setRibbonMode(mode) {
@@ -377,6 +552,7 @@ export class ExcelDesktopApp {
      ======================================================================== */
   renderAll() {
     this.renderTitlebar();
+    this.updateContextualTabs();
     this.renderRibbonBody();
     this.renderFormulaBar();
     this.renderGrid();
@@ -392,6 +568,26 @@ export class ExcelDesktopApp {
     const name = this.workbook.name.endsWith('.xlsx') ? this.workbook.name : `${this.workbook.name}.xlsx`;
     this.dom.filename.textContent = name;
     this.dom.dirtyDot.classList.toggle('hidden', !this.isDirty);
+  }
+
+  updateContextualTabs() {
+    const activeTbl = this.getActiveTable();
+    const tab = this.dom.tabTableDesign;
+    if (!tab) return;
+    if (activeTbl) {
+      tab.classList.remove('hidden');
+    } else {
+      tab.classList.add('hidden');
+      this.editingTableName = null;
+      if (this.activeTab === 'table-design') {
+        this.activeTab = 'inicio';
+        document.querySelectorAll('.ribbon-tab').forEach((t) => {
+          const active = t.getAttribute('data-tab') === 'inicio';
+          t.classList.toggle('active', active);
+          t.setAttribute('aria-selected', String(active));
+        });
+      }
+    }
   }
 
   renderRibbonBody() {
@@ -410,10 +606,12 @@ export class ExcelDesktopApp {
         btn.type = 'button';
         btn.className = `rb-btn ${b.active ? 'is-active' : ''}`;
         btn.title = b.title || b.label;
+        if (b.dataAction) btn.setAttribute('data-rb-action', b.dataAction);
         btn.innerHTML = b.html || b.label;
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
           this.audio?.playClick();
-          b.onClick();
+          b.onClick(btn, e);
         });
         grp.appendChild(btn);
       }
@@ -429,9 +627,10 @@ export class ExcelDesktopApp {
         { label: '<b>N</b>', html: '<b>N</b>', active: Boolean(style.bold), title: 'Negrito (Ctrl+N)', onClick: () => this.toggleStyle('bold') },
         { label: '<i>I</i>', html: '<i>I</i>', active: Boolean(style.italic), title: 'Itálico (Ctrl+I)', onClick: () => this.toggleStyle('italic') },
         {
-          html: '<span class="rb-color-dot" style="background:#fef08a"></span>Fundo',
-          title: 'Cor de preenchimento',
-          onClick: () => this.cycleFillColor()
+          html: `<span class="rb-color-dot" style="background:${style.bg || '#d9e1f2'}"></span>Preenchimento ▾`,
+          title: 'Cor de preenchimento (Azul, Ênfase 1, Mais Claro 80%, Azul Claro...)',
+          dataAction: 'fill-palette',
+          onClick: (btn) => this.openFillColorPopover(btn)
         },
         {
           html: '<span class="rb-color-dot" style="background:#217346"></span>Cor',
@@ -441,18 +640,72 @@ export class ExcelDesktopApp {
         { label: 'Bordas', active: Boolean(style.border), onClick: () => this.toggleStyle('border') }
       ]);
       addGroup([
-        { label: 'Quebrar Texto', active: Boolean(style.wrap), title: 'Quebrar texto (Alt+Enter)', onClick: () => this.toggleStyle('wrap') },
-        { label: 'R$', active: Boolean(style.currency), title: 'Formato Moeda (R$)', onClick: () => this.toggleStyle('currency') }
+        {
+          label: 'Alinhar no Meio',
+          active: style.vAlign === 'middle',
+          title: 'Alinhamento Vertical: Alinhar no Meio',
+          dataAction: 'valign-middle',
+          onClick: () => this.setVerticalAlign('middle')
+        },
+        {
+          label: 'Mesclar Células',
+          active: Boolean(this.getMergeAtCell(this.activeCell)),
+          title: 'Mesclar células selecionadas',
+          dataAction: 'merge-cells',
+          onClick: () => this.mergeSelection({ center: false })
+        },
+        {
+          label: 'Mesclar e Centralizar',
+          active: Boolean(this.getMergeAtCell(this.activeCell)) && style.hAlign === 'center',
+          title: 'Mesclar e Centralizar células selecionadas',
+          dataAction: 'merge-center',
+          onClick: () => this.mergeSelection({ center: true })
+        },
+        {
+          label: 'Orientação ▾',
+          active: Boolean(style.rotate),
+          title: 'Orientação do texto (ex.: Girar Texto Para Cima)',
+          dataAction: 'orientation',
+          onClick: (btn) => this.openOrientationPopover(btn)
+        },
+        { label: 'Quebrar Texto', active: Boolean(style.wrap), title: 'Quebrar texto (Alt+Enter)', onClick: () => this.toggleStyle('wrap') }
+      ]);
+      addGroup([
+        { label: 'R$', active: Boolean(style.currency), title: 'Formato Moeda (R$)', onClick: () => this.toggleStyle('currency') },
+        {
+          label: 'Formatar como Tabela ▾',
+          active: Boolean(this.getActiveTable()),
+          title: 'Formatar intervalo como Tabela (Clara 1, Clara 5, Clara 17)',
+          dataAction: 'format-table',
+          onClick: (btn) => this.openTableStylePopover(btn)
+        }
       ]);
       addGroup([
         { label: '+ Linha', title: 'Inserir linha acima da seleção', onClick: () => this.insertRowAtSelection('above') },
         { label: '+ Linha Abaixo', title: 'Inserir linha abaixo da seleção', onClick: () => this.insertRowAtSelection('below') },
         { label: '− Excluir Linha', title: 'Excluir linha selecionada', onClick: () => this.deleteSelectedRow() },
         { label: '+ Coluna', title: 'Inserir coluna à esquerda', onClick: () => this.insertColAtSelection() },
-        { label: '↕ Altura da Linha', title: 'Definir altura exata da linha (ex.: 25)', onClick: () => this.promptRowHeight() }
+        {
+          label: 'Formatar ▾',
+          title: 'Altura da Linha, Largura da Coluna e AutoAjuste',
+          dataAction: 'format-menu',
+          onClick: (btn) => this.openFormatMenuPopover(btn)
+        },
+        {
+          label: '🔍 Localizar',
+          title: 'Localizar e Substituir (Ctrl+U)',
+          dataAction: 'find-replace',
+          onClick: () => this.openFindReplace()
+        }
       ]);
     } else if (this.activeTab === 'inserir') {
       addGroup([
+        {
+          label: 'Formatar como Tabela ▾',
+          title: 'Criar Tabela formatada',
+          dataAction: 'format-table',
+          onClick: (btn) => this.openTableStylePopover(btn)
+        },
         { label: '+ Linha Acima', onClick: () => this.insertRowAtSelection('above') },
         { label: '+ Linha Abaixo', onClick: () => this.insertRowAtSelection('below') },
         { label: '+ Coluna', onClick: () => this.insertColAtSelection() },
@@ -461,6 +714,8 @@ export class ExcelDesktopApp {
     } else if (this.activeTab === 'layout') {
       addGroup([
         { label: '↕ Altura da Linha', onClick: () => this.promptRowHeight() },
+        { label: '↔ Largura da Coluna', onClick: () => this.promptColumnWidth() },
+        { label: 'AutoAjuste Coluna', onClick: () => this.autoFitSelectedColumns() },
         { label: 'Bordas', onClick: () => this.toggleStyle('border') },
         { label: 'Orientação: Paisagem', onClick: () => this.showToast('Layout configurado para Paisagem.') }
       ]);
@@ -476,8 +731,86 @@ export class ExcelDesktopApp {
     } else if (this.activeTab === 'exibir') {
       addGroup([
         { label: 'Zoom 100%', onClick: () => this.setZoom(100) },
+        { label: 'Zoom 90%', onClick: () => this.setZoom(90) },
         { label: 'Somente Guias', active: this.ribbonMode === 'tabs-only', onClick: () => this.setRibbonMode(this.ribbonMode === 'tabs-only' ? 'full' : 'tabs-only') }
       ]);
+    } else if (this.activeTab === 'table-design') {
+      const tbl = this.getActiveTable();
+      if (!tbl) return;
+
+      // Grupo 1: Nome da Tabela (editável via mini-teclado + ENTER!)
+      const nameGrp = document.createElement('div');
+      nameGrp.className = 'ribbon-group';
+      const wrap = document.createElement('div');
+      wrap.className = 'rb-tbl-name-wrap';
+
+      const lbl = document.createElement('span');
+      lbl.className = 'rb-tbl-name-label';
+      lbl.textContent = 'Nome da Tabela:';
+
+      const isEd = this.editingTableName && this.editingTableName.tableId === tbl.id;
+      const box = document.createElement('div');
+      box.className = `rb-tbl-name-box ${isEd ? 'editing' : ''}`;
+      box.setAttribute('role', 'textbox');
+      box.setAttribute('aria-readonly', 'true');
+      box.setAttribute('data-table-name-box', 'true');
+      box.title = 'Clique para renomear a tabela e pressione ENTER';
+      box.innerHTML = `<span>${isEd ? this.editingTableName.value : tbl.name}</span>${isEd ? '<span class="fb-cursor"></span>' : ''}`;
+      box.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.audio?.playClick();
+        this.startEditingTableName(tbl);
+      });
+
+      wrap.appendChild(lbl);
+      wrap.appendChild(box);
+
+      if (isEd) {
+        const okBtn = document.createElement('button');
+        okBtn.type = 'button';
+        okBtn.className = 'rb-btn is-active';
+        okBtn.textContent = '✓';
+        okBtn.title = 'Confirmar Nome da Tabela (ENTER)';
+        okBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.audio?.playClick();
+          this.commitTableNameEdit();
+        });
+        wrap.appendChild(okBtn);
+      }
+
+      nameGrp.appendChild(wrap);
+      body.appendChild(nameGrp);
+
+      // Grupo 2: Ferramentas da Tabela
+      const hasFilters = Object.keys(tbl.filters || {}).length > 0;
+      addGroup([
+        {
+          label: 'Converter em Intervalo',
+          title: 'Remove a estrutura de tabela mantendo os dados clássicos',
+          dataAction: 'convert-to-range',
+          onClick: () => this.convertActiveTableToRange()
+        },
+        ...(hasFilters
+          ? [{
+              label: 'Limpar Filtros',
+              title: 'Exibir todas as linhas da tabela novamente',
+              dataAction: 'clear-table-filters',
+              onClick: () => this.clearTableFilters(tbl.id)
+            }]
+          : [])
+      ]);
+
+      // Grupo 3: Estilos rápidos
+      addGroup(
+        Object.values(TABLE_STYLES).map((st) => ({
+          label: st.name.replace('Estilo de Tabela ', ''),
+          title: st.name,
+          active: tbl.style === st.id,
+          dataAction: `table-style-${st.id}`,
+          onClick: () => this.changeActiveTableStyle(st.id)
+        }))
+      );
     }
   }
 
@@ -547,21 +880,52 @@ export class ExcelDesktopApp {
     el.addEventListener('pointercancel', clear);
   }
 
-  /** Inicia seleção de intervalo tátil arrastando a alça verde da célula ativa */
+  /** Inicia seleção de intervalo tátil (verde) OU preenchimento AutoFill (âmbar) arrastando a alça */
   startRangeHandleDrag(e, startCellId) {
     e.stopPropagation();
     e.preventDefault();
     const pointerId = e.pointerId;
+    const isAutoFill = this.autoFillMode;
     this.audio?.playClick();
+
+    let lastEndId = startCellId;
+
+    const computeAutoFillTargets = (originId, targetId) => {
+      const a = parseCellRef(originId);
+      const b = parseCellRef(targetId);
+      if (!a || !b) return [];
+      const dc = b.col - a.col;
+      const dr = b.row - a.row;
+      if (dc === 0 && dr === 0) return [];
+      const out = [];
+      if (Math.abs(dr) >= Math.abs(dc)) {
+        const step = dr > 0 ? 1 : -1;
+        for (let r = a.row + step; step > 0 ? r <= b.row : r >= b.row; r += step) {
+          out.push(`${colIndexToLetter(a.col)}${r}`);
+        }
+      } else {
+        const step = dc > 0 ? 1 : -1;
+        for (let c = a.col + step; step > 0 ? c <= b.col : c >= b.col; c += step) {
+          out.push(`${colIndexToLetter(c)}${a.row}`);
+        }
+      }
+      return out;
+    };
 
     const onMove = (ev) => {
       if (ev.pointerId !== pointerId) return;
       const hit = document.elementFromPoint(ev.clientX, ev.clientY);
       const cellEl = hit?.closest?.('[data-xl-cell]');
       const endId = cellEl?.getAttribute?.('data-xl-cell');
-      if (!endId) return;
-      if (this.selection.type === 'range' && this.selection.rangeEnd === endId) return;
-      this.selectCellRange(startCellId, endId);
+      if (!endId || endId === lastEndId) return;
+      lastEndId = endId;
+
+      if (isAutoFill) {
+        this.autoFillPreviewCells = computeAutoFillTargets(startCellId, endId);
+        this.renderGrid();
+      } else {
+        this.selectCellRange(startCellId, endId);
+      }
     };
 
     const onUp = (ev) => {
@@ -569,11 +933,68 @@ export class ExcelDesktopApp {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+
+      if (isAutoFill) {
+        const targets = [...this.autoFillPreviewCells];
+        this.autoFillPreviewCells = [];
+        this.autoFillMode = false;
+        this.dom.btnAutoFill?.setAttribute('aria-pressed', 'false');
+        if (targets.length > 0) {
+          this.applyAutoFill(startCellId, targets);
+        } else {
+          this.renderGrid();
+        }
+      }
     };
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+  }
+
+  applyAutoFill(originId, targetIds) {
+    if (!this.workbook || !targetIds.length) return;
+    const sheet = this.getActiveSheet();
+    const originRef = parseCellRef(originId);
+    if (!originRef) return;
+
+    this.pushUndo();
+    const raw = String(sheet.cells?.[originId] ?? '');
+    const originStyle = sheet.styles?.[originId] ? deepClone(sheet.styles[originId]) : null;
+    const months = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const monthIdx = months.findIndex((m) => normalizeName(m) === normalizeName(raw));
+    const trailingNumMatch = /^(.+?)(\d+)$/.exec(raw.trim());
+    const pureNum = !raw.trim().startsWith('=') && !raw.includes('/') ? parsePtBrNumber(raw) : NaN;
+
+    targetIds.forEach((tid, idx) => {
+      const tRef = parseCellRef(tid);
+      if (!tRef) return;
+      const dc = tRef.col - originRef.col;
+      const dr = tRef.row - originRef.row;
+      const step = idx + 1;
+
+      if (raw.trim().startsWith('=')) {
+        sheet.cells[tid] = shiftFormula(raw, dc, dr);
+      } else if (monthIdx >= 0) {
+        sheet.cells[tid] = months[(monthIdx + step) % 12];
+      } else if (!Number.isNaN(pureNum) && raw.trim() !== '') {
+        const nextVal = pureNum + step;
+        sheet.cells[tid] = Number.isInteger(nextVal) ? String(nextVal) : formatPtBrNumber(nextVal);
+      } else if (trailingNumMatch) {
+        sheet.cells[tid] = `${trailingNumMatch[1]}${parseInt(trailingNumMatch[2], 10) + step}`;
+      } else {
+        sheet.cells[tid] = raw;
+      }
+
+      if (originStyle) {
+        sheet.styles[tid] = deepClone(originStyle);
+      }
+    });
+
+    this.isDirty = true;
+    this.selectCellRange(originId, targetIds[targetIds.length - 1]);
+    this.showToast(`AutoFill aplicado em ${targetIds.length} célula(s)!`);
+    this.notifyChallenges({ type: 'autofill', origin: originId, targets: targetIds });
   }
 
   selectCellRange(startId, endId) {
@@ -586,19 +1007,20 @@ export class ExcelDesktopApp {
       this.selection = { type: 'range', cells, rangeStart: startId, rangeEnd: endId, rows: [], cols: [] };
     }
     this.renderAll();
+    this.notifyChallenges({ type: 'select_range', range: `${startId}:${endId}` });
   }
 
-  applyFormulaSuggestion(fnToken) {
+  applyFormulaSuggestion(token) {
     if (!this.isEditing) {
       this.isEditing = true;
-      this.editBuffer = `=${fnToken}`;
+      this.editBuffer = `=${token}`;
     } else {
-      const m = /(^=|[+\-*/(;:\s])([A-Za-zÀ-ÿ.]*)$/.exec(this.editBuffer);
+      const m = /(^=|[+\-*/(;:\s])([A-Za-zÀ-ÿ0-9_.]*)$/.exec(this.editBuffer);
       if (m) {
         const prefixLen = m[2].length;
-        this.editBuffer = this.editBuffer.slice(0, this.editBuffer.length - prefixLen) + fnToken;
+        this.editBuffer = this.editBuffer.slice(0, this.editBuffer.length - prefixLen) + token;
       } else {
-        this.editBuffer += fnToken;
+        this.editBuffer += token;
       }
     }
     this.renderFormulaBar();
@@ -622,6 +1044,30 @@ export class ExcelDesktopApp {
     const selectedRowSet = new Set(this.selection.rows);
     const selectedColSet = new Set(this.selection.cols);
     const selectedCellSet = new Set(this.selection.cells);
+    const autoFillSet = new Set(this.autoFillPreviewCells);
+
+    // Pré-computa linhas ocultas por filtros de tabela + mapa de mesclagens + mapa de tabelas
+    const hiddenRows = this.getHiddenRowsSet(sheet);
+    const { masters: mergeMasters, covered: mergeCovered } = this.buildMergeMaps(sheet);
+    const tableBoundsList = (sheet.tables || [])
+      .map((tbl) => ({ tbl, bounds: this.parseTableBounds(tbl) }))
+      .filter((x) => Boolean(x.bounds));
+
+    const getTableInfo = (r, c) => {
+      for (const item of tableBoundsList) {
+        const b = item.bounds;
+        if (r >= b.minR && r <= b.maxR && c >= b.minC && c <= b.maxC) {
+          return {
+            tbl: item.tbl,
+            bounds: b,
+            styleDef: TABLE_STYLES[item.tbl.style] || TABLE_STYLES['light-5'],
+            isHeader: r === b.minR,
+            isStripe: r > b.minR && (r - b.minR) % 2 === 1
+          };
+        }
+      }
+      return null;
+    };
 
     // THEAD (Canto + A..Z)
     const headTr = document.createElement('tr');
@@ -648,11 +1094,11 @@ export class ExcelDesktopApp {
       th.addEventListener('click', (e) => this.handleColHeaderClick(c, e));
       th.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        this.handleColHeaderClick(c, e);
+        if (!selectedColSet.has(c)) this.handleColHeaderClick(c, e);
         this.openContextMenuForSelection(e.clientX, e.clientY);
       });
       this.attachLongPress(th, (x, y) => {
-        this.handleColHeaderClick(c);
+        if (!selectedColSet.has(c)) this.handleColHeaderClick(c);
         this.openContextMenuForSelection(x, y);
       });
       headTr.appendChild(th);
@@ -669,6 +1115,9 @@ export class ExcelDesktopApp {
       const visualH = Math.max(20, Math.round(rowH * 1.15));
       tr.style.height = `${visualH}px`;
       tr.setAttribute('data-xl-row-tr', String(r));
+      if (hiddenRows.has(r)) {
+        tr.classList.add('xl-row-hidden');
+      }
 
       const isRowSel =
         this.selection.type === 'all' ||
@@ -693,16 +1142,38 @@ export class ExcelDesktopApp {
 
       for (let c = 0; c < COLS_COUNT; c++) {
         const cellId = `${colIndexToLetter(c)}${r}`;
+        if (mergeCovered.has(cellId)) continue;
+
+        const mergeInfo = mergeMasters.get(cellId) || null;
         const td = document.createElement('td');
         td.className = 'xl-cell';
         td.setAttribute('data-xl-cell', cellId);
-        const w = sheet.colWidths?.[c] || 88;
-        td.style.width = `${w}px`;
-        td.style.minWidth = `${w}px`;
-        td.style.height = `${visualH}px`;
+
+        let cellW = sheet.colWidths?.[c] || 88;
+        let cellH = visualH;
+        if (mergeInfo) {
+          const spanCols = mergeInfo.maxC - mergeInfo.minC + 1;
+          const spanRows = mergeInfo.maxR - mergeInfo.minR + 1;
+          if (spanCols > 1) td.colSpan = spanCols;
+          if (spanRows > 1) td.rowSpan = spanRows;
+          td.classList.add('xl-merged');
+          cellW = 0;
+          for (let mc = mergeInfo.minC; mc <= mergeInfo.maxC; mc++) {
+            cellW += sheet.colWidths?.[mc] || 88;
+          }
+          cellH = 0;
+          for (let mr = mergeInfo.minR; mr <= mergeInfo.maxR; mr++) {
+            const mh = sheet.rowHeights?.[mr] ?? sheet.defaultRowHeight ?? 20;
+            cellH += Math.max(20, Math.round(mh * 1.15));
+          }
+        }
+        td.style.width = `${cellW}px`;
+        td.style.minWidth = `${cellW}px`;
+        td.style.height = `${cellH}px`;
 
         const ev = evaluateCell(cellId, sheet);
         const style = sheet.styles?.[cellId] || {};
+        const tblInfo = getTableInfo(r, c);
         let display = '';
         let isNum = false;
 
@@ -725,7 +1196,31 @@ export class ExcelDesktopApp {
         if (isNum) td.classList.add('is-num');
         if (style.wrap || display.includes('\n')) td.classList.add('wrap-text');
         if (style.border) td.classList.add('has-border');
-        if (style.bg) td.style.background = style.bg;
+        if (style.hAlign === 'center') td.classList.add('align-center');
+        else if (style.hAlign === 'right') td.classList.add('align-right');
+        if (style.vAlign === 'middle') td.classList.add('valign-middle');
+        else if (style.vAlign === 'top') td.classList.add('valign-top');
+        if (style.rotate === 'up') td.classList.add('rotate-up');
+        else if (style.rotate === 'down') td.classList.add('rotate-down');
+
+        // Aplica tema da Tabela (sem sobrescrever cor explícita da célula, ex.: Azul Claro da substituição!)
+        if (tblInfo) {
+          const stDef = tblInfo.styleDef;
+          if (tblInfo.isHeader) {
+            td.classList.add('xl-tbl-header');
+            td.style.background = style.bg || stDef.headerBg;
+            td.style.borderTop = `2px solid ${stDef.headerBorder}`;
+            td.style.borderBottom = `2px solid ${stDef.headerBorder}`;
+          } else {
+            td.style.background = style.bg || (tblInfo.isStripe ? stDef.stripeBg : stDef.baseBg);
+            td.style.borderBottomColor = stDef.borderColor;
+            if (r === tblInfo.bounds.maxR) {
+              td.style.borderBottom = `2px solid ${stDef.headerBorder}`;
+            }
+          }
+        } else if (style.bg) {
+          td.style.background = style.bg;
+        }
 
         const inSelection =
           this.selection.type === 'all' ||
@@ -736,6 +1231,9 @@ export class ExcelDesktopApp {
         if (inSelection && !(this.selection.type === 'cell' && this.selection.cells.length === 1)) {
           td.classList.add('in-selection');
         }
+        if (autoFillSet.has(cellId)) {
+          td.classList.add('autofill-preview');
+        }
         const isActiveCell = cellId === this.activeCell && this.selection.type !== 'all';
         if (isActiveCell) {
           td.classList.add('is-active');
@@ -743,18 +1241,44 @@ export class ExcelDesktopApp {
 
         const inner = document.createElement('div');
         inner.className = 'xl-cell-inner';
-        if (style.bold) inner.style.fontWeight = '700';
+        if (style.bold || tblInfo?.isHeader) inner.style.fontWeight = '700';
         if (style.italic) inner.style.fontStyle = 'italic';
         if (style.color) inner.style.color = style.color;
-        inner.textContent = display;
+        else if (tblInfo?.isHeader) inner.style.color = tblInfo.styleDef.headerColor;
+
+        const textSpan = document.createElement('span');
+        textSpan.className = 'xl-cell-text';
+        textSpan.textContent = display;
+        inner.appendChild(textSpan);
+
+        // Botão de Filtro no cabeçalho de colunas de Tabela
+        if (tblInfo?.isHeader) {
+          const fBtn = document.createElement('button');
+          fBtn.type = 'button';
+          const isFiltered = Array.isArray(tblInfo.tbl.filters?.[c]);
+          fBtn.className = `xl-filter-btn ${isFiltered ? 'is-filtered' : ''}`;
+          fBtn.setAttribute('data-filter-table', tblInfo.tbl.id);
+          fBtn.setAttribute('data-filter-col', String(c));
+          fBtn.title = isFiltered ? `Filtro ativo em ${display}` : `Filtrar coluna ${display}`;
+          fBtn.textContent = '▾';
+          fBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            this.audio?.playClick();
+            this.openTableFilterPopover(tblInfo.tbl, c, fBtn);
+          });
+          inner.appendChild(fBtn);
+        }
+
         td.appendChild(inner);
 
-        // Alça verde tátil para arrastar e selecionar intervalo (ex.: A1:C5)
+        // Alça tátil: verde (Seleção de Intervalo) ou âmbar (AutoFill)
         if (isActiveCell) {
           const handle = document.createElement('span');
-          handle.className = 'xl-range-handle';
+          handle.className = `xl-range-handle ${this.autoFillMode ? 'is-autofill' : ''}`;
           handle.setAttribute('data-range-handle', 'true');
-          handle.title = 'Arraste para selecionar um intervalo';
+          handle.title = this.autoFillMode
+            ? 'Arraste para preencher células (AutoFill)'
+            : 'Arraste para selecionar um intervalo';
           handle.addEventListener('pointerdown', (ev) => this.startRangeHandleDrag(ev, cellId));
           td.appendChild(handle);
         }
@@ -817,9 +1341,13 @@ export class ExcelDesktopApp {
     this.dom.zoomSlider.value = String(z);
     this.dom.zoomValue.textContent = `${z}%`;
 
-    // Resumo inteligente na Barra de Status (Linhas OU Média/Contagem/Soma de intervalo)
+    // Resumo inteligente na Barra de Status
     if (this.selection.type === 'rows' && this.selection.rows.length > 0) {
       this.dom.selectionSummary.textContent = `${this.selection.rows.length} linha(s) · Alt: ${sheet.rowHeights?.[this.selection.rows[0]] ?? sheet.defaultRowHeight}`;
+    } else if (this.selection.type === 'cols' && this.selection.cols.length > 0) {
+      const c0 = this.selection.cols[0];
+      const u = sheet.colWidthUnits?.[c0] ?? Math.round((sheet.colWidths?.[c0] || 88) / 7.5);
+      this.dom.selectionSummary.textContent = `${this.selection.cols.length} col(s) · Larg: ${u}`;
     } else if ((this.selection.type === 'range' || this.selection.type === 'cell') && this.selection.cells.length > 1) {
       const nums = [];
       let nonEmpty = 0;
@@ -844,10 +1372,12 @@ export class ExcelDesktopApp {
   }
 
   /* ========================================================================
-     INTERAÇÃO COM CÉLULAS, LINHAS (CTRL MULTI-SELEÇÃO) E COLUNAS
+     INTERAÇÃO COM CÉLULAS, LINHAS (CTRL MULTI-SELEÇÃO) E COLUNAS (SHIFT/CTRL)
      ======================================================================== */
   handleCellClick(cellId, e = null) {
     if (!this.workbook) return;
+    this.closeRibbonPopover();
+    if (this.editingTableName) this.commitTableNameEdit();
 
     // Se estiver montando fórmula (=...), tocar na célula insere referência
     if (this.isEditing && this.editBuffer.trim().startsWith('=')) {
@@ -889,6 +1419,8 @@ export class ExcelDesktopApp {
 
   handleRowHeaderClick(rowNum, e = null) {
     if (!this.workbook) return;
+    this.closeRibbonPopover();
+    if (this.editingTableName) this.commitTableNameEdit();
     if (this.isEditing) this.commitCellEditing();
     this.audio?.playClick();
 
@@ -920,11 +1452,26 @@ export class ExcelDesktopApp {
 
   handleColHeaderClick(colIdx, e = null) {
     if (!this.workbook) return;
+    this.closeRibbonPopover();
+    if (this.editingTableName) this.commitTableNameEdit();
     if (this.isEditing) this.commitCellEditing();
     this.audio?.playClick();
 
     const ctrl = Boolean(e?.ctrlKey || e?.metaKey || this.inputOverlay?.isCtrlActive());
-    if (ctrl && this.selection.type === 'cols') {
+    const shift = Boolean(e?.shiftKey || this.inputOverlay?.isShiftActive());
+
+    if (shift && (this.selection.type === 'cols' || this.activeCell)) {
+      const anchorCol =
+        this.selection.type === 'cols' && this.selection.cols.length > 0
+          ? this.selection.cols[0]
+          : (parseCellRef(this.activeCell)?.col ?? colIdx);
+      const minC = Math.min(anchorCol, colIdx);
+      const maxC = Math.max(anchorCol, colIdx);
+      const cols = [];
+      for (let c = minC; c <= maxC; c++) cols.push(c);
+      this.selection = { type: 'cols', cells: [], rows: [], cols };
+      this.inputOverlay?.consumeArmedModifiers();
+    } else if (ctrl && this.selection.type === 'cols') {
       const set = new Set(this.selection.cols);
       if (set.has(colIdx) && set.size > 1) set.delete(colIdx);
       else set.add(colIdx);
@@ -947,10 +1494,10 @@ export class ExcelDesktopApp {
   }
 
   /* ========================================================================
-     ENTRADA DE TECLADO (ROTEAMENTO: DIÁLOGO / BUSCA BACKSTAGE / PLANILHA)
+     ENTRADA DE TECLADO (ROTEAMENTO: DIÁLOGO / LOCALIZAR / NOME TABELA / PLANILHA)
      ======================================================================== */
   handleKeyInput({ key, ctrl = false, shift = false, alt = false }) {
-    // 1) Se um diálogo customizado está aberto (Altura da Linha / Renomear / Salvar Como / Zoom)
+    // 1) Se um diálogo customizado está aberto (Altura / Largura / Renomear / Salvar Como / Zoom)
     if (this.activeDialog) {
       if (key === 'Escape') {
         this.closeDialog();
@@ -973,7 +1520,51 @@ export class ExcelDesktopApp {
       return;
     }
 
-    // 2) Se a busca de modelos no Backstage está ativa
+    // 2) Se o modal Localizar e Substituir está aberto
+    if (this.findReplace) {
+      const fKey = this.findReplace.activeField;
+      if (key === 'Escape') {
+        this.closeFindReplace();
+      } else if (key === 'Tab') {
+        this.findReplace.activeField = fKey === 'find' ? 'replace' : 'find';
+        this.renderFindReplaceModal();
+      } else if (key === 'Enter') {
+        this.executeReplaceAll();
+      } else if (key === 'Backspace') {
+        this.findReplace[fKey] = this.findReplace[fKey].slice(0, -1);
+        this.renderFindReplaceModal();
+      } else if (key.length === 1 && !ctrl && !alt) {
+        this.findReplace[fKey] += key;
+        this.renderFindReplaceModal();
+      }
+      return;
+    }
+
+    // 3) Se estiver editando o Nome da Tabela inline na guia Design da Tabela
+    if (this.editingTableName) {
+      if (key === 'Escape') {
+        this.editingTableName = null;
+        this.renderRibbonBody();
+      } else if (key === 'Enter') {
+        this.commitTableNameEdit();
+      } else if (key === 'Backspace') {
+        this.editingTableName.replaceOnFirst = false;
+        this.editingTableName.value = this.editingTableName.value.slice(0, -1);
+        this.renderRibbonBody();
+      } else if (key.length === 1 && !ctrl && !alt) {
+        if (key === ' ') return; // Nomes de tabela no Excel não permitem espaços
+        if (this.editingTableName.replaceOnFirst) {
+          this.editingTableName.value = key;
+          this.editingTableName.replaceOnFirst = false;
+        } else {
+          this.editingTableName.value += key;
+        }
+        this.renderRibbonBody();
+      }
+      return;
+    }
+
+    // 4) Se a busca de modelos no Backstage está ativa
     if (this.backstageSearchActive && !this.dom.backstage.classList.contains('hidden')) {
       if (key === 'Escape') {
         this.backstageSearchActive = false;
@@ -991,7 +1582,7 @@ export class ExcelDesktopApp {
 
     if (!this.workbook) return;
 
-    // 3) Atalhos com CTRL (padrão PT-BR)
+    // 5) Atalhos com CTRL (padrão PT-BR)
     if (ctrl) {
       const k = key.toLowerCase();
       if (k === 'z') return this.undo();
@@ -1002,6 +1593,7 @@ export class ExcelDesktopApp {
       if (k === 'c') return this.copySelection();
       if (k === 'x') return this.cutSelection();
       if (k === 'v') return this.pasteSelection();
+      if (k === 'u' || k === 'h' || k === 'l') return this.openFindReplace();
       if (key === 'Home') return this.jumpToCell('A1');
       if (key === 'End') return this.jumpToLastUsedCell();
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key)) {
@@ -1010,7 +1602,7 @@ export class ExcelDesktopApp {
       return;
     }
 
-    // 4) ALT + ENTER -> quebra de linha dentro da mesma célula
+    // 6) ALT + ENTER -> quebra de linha dentro da mesma célula
     if (alt && key === 'Enter') {
       if (!this.isEditing) this.startCellEditing(true);
       this.editBuffer += '\n';
@@ -1018,13 +1610,14 @@ export class ExcelDesktopApp {
       return;
     }
 
-    // 5) Teclas de controle na planilha
+    // 7) Teclas de controle na planilha
     if (key === 'F2') {
       this.startCellEditing(true);
       return;
     }
     if (key === 'Escape') {
       this.closeContextMenu();
+      this.closeRibbonPopover();
       this.cancelCellEditing();
       return;
     }
@@ -1112,16 +1705,27 @@ export class ExcelDesktopApp {
   moveActiveCell(dc, dr) {
     const ref = parseCellRef(this.activeCell);
     if (!ref) return;
-    const nc = Math.max(0, Math.min(COLS_COUNT - 1, ref.col + dc));
-    const nr = Math.max(1, Math.min(ROWS_COUNT, ref.row + dr));
+    const m = this.getMergeAtCell(this.activeCell);
+    let nextC = ref.col + dc;
+    let nextR = ref.row + dr;
+    if (m) {
+      if (dc > 0) nextC = m.maxC + dc;
+      else if (dc < 0) nextC = m.minC + dc;
+      if (dr > 0) nextR = m.maxR + dr;
+      else if (dr < 0) nextR = m.minR + dr;
+    }
+    const nc = Math.max(0, Math.min(COLS_COUNT - 1, nextC));
+    const nr = Math.max(1, Math.min(ROWS_COUNT, nextR));
     this.jumpToCell(`${colIndexToLetter(nc)}${nr}`);
   }
 
   jumpToCell(cellId) {
-    this.activeCell = cellId;
-    this.selection = { type: 'cell', cells: [cellId], rows: [], cols: [] };
+    const m = this.getMergeAtCell(cellId);
+    const resolvedId = m ? `${colIndexToLetter(m.minC)}${m.minR}` : cellId;
+    this.activeCell = resolvedId;
+    this.selection = { type: 'cell', cells: [resolvedId], rangeStart: resolvedId, rangeEnd: resolvedId, rows: [], cols: [] };
     this.renderAll();
-    const td = this.dom.tbody.querySelector(`[data-xl-cell="${cellId}"]`);
+    const td = this.dom.tbody.querySelector(`[data-xl-cell="${resolvedId}"]`);
     td?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
@@ -1486,10 +2090,13 @@ export class ExcelDesktopApp {
   switchSheet(idx) {
     if (!this.workbook || idx < 0 || idx >= this.workbook.sheets.length) return;
     if (this.isEditing) this.commitCellEditing();
+    this.editingTableName = null;
+    this.closeRibbonPopover();
+    this.closeFindReplace();
     this.audio?.playClick();
     this.workbook.activeSheetIndex = idx;
     this.activeCell = 'A1';
-    this.selection = { type: 'cell', cells: ['A1'], rows: [], cols: [] };
+    this.selection = { type: 'cell', cells: ['A1'], rangeStart: 'A1', rangeEnd: 'A1', rows: [], cols: [] };
     this.renderAll();
     this.notifyChallenges({ type: 'switch_sheet', sheetName: this.getActiveSheet().name });
   }
@@ -1505,8 +2112,12 @@ export class ExcelDesktopApp {
       defaultRowHeight: 20,
       rowHeights: {},
       colWidths: {},
+      colWidthUnits: {},
       cells: {},
-      styles: {}
+      styles: {},
+      merges: [],
+      tables: [],
+      autoFittedCols: []
     });
     this.workbook.activeSheetIndex = this.workbook.sheets.length - 1;
     this.isDirty = true;
@@ -1753,9 +2364,919 @@ export class ExcelDesktopApp {
     this.workbook = null;
     this.isEditing = false;
     this.isDirty = false;
+    this.editingTableName = null;
+    this.closeRibbonPopover();
+    this.closeFindReplace();
     this.renderAll();
     this.showToast(`"${closedName}.xlsx" fechado.`);
     this.notifyChallenges({ type: 'close_workbook', fileName: closedName });
+  }
+
+  /* ========================================================================
+     V3: MESCLAGEM, ALINHAMENTO, ORIENTAÇÃO E PALETA DE CORES NOMEADAS
+     ======================================================================== */
+  buildMergeMaps(sheet) {
+    const masters = new Map();
+    const covered = new Set();
+    for (const m of sheet?.merges || []) {
+      const parts = String(m.range || '').split(':');
+      if (parts.length !== 2) continue;
+      const a = parseCellRef(parts[0]);
+      const b = parseCellRef(parts[1]);
+      if (!a || !b) continue;
+      const minC = Math.min(a.col, b.col);
+      const maxC = Math.max(a.col, b.col);
+      const minR = Math.min(a.row, b.row);
+      const maxR = Math.max(a.row, b.row);
+      const masterId = `${colIndexToLetter(minC)}${minR}`;
+      masters.set(masterId, { range: `${masterId}:${colIndexToLetter(maxC)}${maxR}`, minC, maxC, minR, maxR });
+      for (let r = minR; r <= maxR; r++) {
+        for (let c = minC; c <= maxC; c++) {
+          const id = `${colIndexToLetter(c)}${r}`;
+          if (id !== masterId) covered.add(id);
+        }
+      }
+    }
+    return { masters, covered };
+  }
+
+  getMergeAtCell(cellId) {
+    const sheet = this.getActiveSheet();
+    const ref = parseCellRef(cellId);
+    if (!sheet || !ref) return null;
+    for (const m of sheet.merges || []) {
+      const parts = String(m.range || '').split(':');
+      if (parts.length !== 2) continue;
+      const a = parseCellRef(parts[0]);
+      const b = parseCellRef(parts[1]);
+      if (!a || !b) continue;
+      const minC = Math.min(a.col, b.col);
+      const maxC = Math.max(a.col, b.col);
+      const minR = Math.min(a.row, b.row);
+      const maxR = Math.max(a.row, b.row);
+      if (ref.col >= minC && ref.col <= maxC && ref.row >= minR && ref.row <= maxR) {
+        return { ...m, minC, maxC, minR, maxR };
+      }
+    }
+    return null;
+  }
+
+  mergeSelection({ center = false } = {}) {
+    if (!this.workbook) return;
+    const sheet = this.getActiveSheet();
+
+    // Se a célula ativa já é mesclada e não há um intervalo maior selecionado, desfaz mesclagem
+    const existingAtActive = this.getMergeAtCell(this.activeCell);
+    if (this.selection.type !== 'range' && existingAtActive) {
+      this.pushUndo();
+      sheet.merges = (sheet.merges || []).filter((m) => m.range !== existingAtActive.range);
+      this.isDirty = true;
+      this.renderAll();
+      this.showToast(`Mesclagem ${existingAtActive.range} desfeita.`);
+      return;
+    }
+
+    if (this.selection.type !== 'range' || !this.selection.rangeStart || !this.selection.rangeEnd) {
+      this.audio?.playError();
+      this.showToast('Selecione um intervalo (ex.: A1:G1 ou A2:A11) usando a alça verde ou SHIFT+Clique.');
+      return;
+    }
+
+    const a = parseCellRef(this.selection.rangeStart);
+    const b = parseCellRef(this.selection.rangeEnd);
+    if (!a || !b) return;
+    const minC = Math.min(a.col, b.col);
+    const maxC = Math.max(a.col, b.col);
+    const minR = Math.min(a.row, b.row);
+    const maxR = Math.max(a.row, b.row);
+    if (minC === maxC && minR === maxR) return;
+
+    const masterId = `${colIndexToLetter(minC)}${minR}`;
+    const normRange = `${masterId}:${colIndexToLetter(maxC)}${maxR}`;
+
+    this.pushUndo();
+    // Preserva primeiro valor não-vazio dentro do intervalo na célula mestre
+    let keptVal = sheet.cells[masterId] ?? '';
+    for (let r = minR; r <= maxR; r++) {
+      for (let c = minC; c <= maxC; c++) {
+        const id = `${colIndexToLetter(c)}${r}`;
+        if (!keptVal && sheet.cells[id]) keptVal = sheet.cells[id];
+        if (id !== masterId) delete sheet.cells[id];
+      }
+    }
+    if (keptVal !== '') sheet.cells[masterId] = keptVal;
+
+    // Remove merges sobrepostos e adiciona o novo
+    sheet.merges = (sheet.merges || []).filter((m) => {
+      const parts = String(m.range || '').split(':');
+      if (parts.length !== 2) return false;
+      const p1 = parseCellRef(parts[0]);
+      const p2 = parseCellRef(parts[1]);
+      if (!p1 || !p2) return false;
+      const oMinC = Math.min(p1.col, p2.col);
+      const oMaxC = Math.max(p1.col, p2.col);
+      const oMinR = Math.min(p1.row, p2.row);
+      const oMaxR = Math.max(p1.row, p2.row);
+      return oMaxC < minC || oMinC > maxC || oMaxR < minR || oMinR > maxR;
+    });
+    sheet.merges.push({ range: normRange });
+
+    if (center) {
+      sheet.styles[masterId] = { ...(sheet.styles[masterId] || {}), hAlign: 'center' };
+    }
+
+    this.activeCell = masterId;
+    this.selection = { type: 'cell', cells: [masterId], rangeStart: masterId, rangeEnd: masterId, rows: [], cols: [] };
+    this.isDirty = true;
+    this.renderAll();
+    this.showToast(center ? `Mesclado e centralizado (${normRange})` : `Células mescladas (${normRange})`);
+    this.notifyChallenges({ type: 'merge', range: normRange, center });
+  }
+
+  setVerticalAlign(align) {
+    if (!this.workbook) return;
+    this.pushUndo();
+    const sheet = this.getActiveSheet();
+    for (const id of this.getTargetCellIds()) {
+      sheet.styles[id] = { ...(sheet.styles[id] || {}), vAlign: align };
+    }
+    this.isDirty = true;
+    this.renderAll();
+    this.showToast('Alinhamento vertical: Alinhar no Meio.');
+    this.notifyChallenges({ type: 'format_align', vAlign: align });
+  }
+
+  setTextRotation(rot) {
+    if (!this.workbook) return;
+    this.pushUndo();
+    const sheet = this.getActiveSheet();
+    for (const id of this.getTargetCellIds()) {
+      const next = { ...(sheet.styles[id] || {}) };
+      if (rot) next.rotate = rot;
+      else delete next.rotate;
+      sheet.styles[id] = next;
+    }
+    this.isDirty = true;
+    this.renderAll();
+    this.showToast(
+      rot === 'up'
+        ? 'Orientação: Girar Texto Para Cima'
+        : (rot === 'down' ? 'Orientação: Girar Texto Para Baixo' : 'Orientação padrão restaurada.')
+    );
+    this.notifyChallenges({ type: 'format_rotate', rotate: rot });
+  }
+
+  applyNamedFillColor(bg, bgName) {
+    if (!this.workbook) return;
+    this.pushUndo();
+    const sheet = this.getActiveSheet();
+    for (const id of this.getTargetCellIds()) {
+      const next = { ...(sheet.styles[id] || {}) };
+      if (bg) {
+        next.bg = bg;
+        next.bgName = bgName;
+      } else {
+        delete next.bg;
+        delete next.bgName;
+      }
+      sheet.styles[id] = next;
+    }
+    this.isDirty = true;
+    this.renderAll();
+    this.showToast(`Preenchimento: ${bgName}`);
+    this.notifyChallenges({ type: 'format_fill', bg, bgName });
+  }
+
+  /* ========================================================================
+     V3: FORMATAR COMO TABELA, DESIGN DA TABELA, FILTROS & CONVERTER EM INTERVALO
+     ======================================================================== */
+  parseTableBounds(tbl) {
+    const parts = String(tbl?.range || '').split(':');
+    if (parts.length !== 2) return null;
+    const a = parseCellRef(parts[0]);
+    const b = parseCellRef(parts[1]);
+    if (!a || !b) return null;
+    return {
+      minC: Math.min(a.col, b.col),
+      maxC: Math.max(a.col, b.col),
+      minR: Math.min(a.row, b.row),
+      maxR: Math.max(a.row, b.row)
+    };
+  }
+
+  getActiveTable() {
+    const sheet = this.getActiveSheet();
+    const ref = parseCellRef(this.activeCell);
+    if (!sheet || !ref) return null;
+    for (const tbl of sheet.tables || []) {
+      const b = this.parseTableBounds(tbl);
+      if (b && ref.col >= b.minC && ref.col <= b.maxC && ref.row >= b.minR && ref.row <= b.maxR) {
+        return tbl;
+      }
+    }
+    return null;
+  }
+
+  /** Detecta automaticamente o bloco contíguo de dados ao redor de uma célula (como o Excel real!) */
+  detectContiguousRange(cellId, sheet) {
+    const start = parseCellRef(cellId);
+    if (!start || !sheet) return null;
+    const hasVal = (c, r) => String(sheet.cells?.[`${colIndexToLetter(c)}${r}`] ?? '').trim() !== '';
+
+    if (!hasVal(start.col, start.row)) return null;
+
+    // Expande retângulo enquanto houver células adjacentes preenchidas na borda
+    let minC = start.col;
+    let maxC = start.col;
+    let minR = start.row;
+    let maxR = start.row;
+
+    let expanded = true;
+    while (expanded) {
+      expanded = false;
+      if (minC > 0) {
+        for (let r = minR; r <= maxR; r++) {
+          if (hasVal(minC - 1, r)) { minC--; expanded = true; break; }
+        }
+      }
+      if (maxC < COLS_COUNT - 1) {
+        for (let r = minR; r <= maxR; r++) {
+          if (hasVal(maxC + 1, r)) { maxC++; expanded = true; break; }
+        }
+      }
+      if (minR > 1) {
+        for (let c = minC; c <= maxC; c++) {
+          if (hasVal(c, minR - 1)) { minR--; expanded = true; break; }
+        }
+      }
+      if (maxR < ROWS_COUNT) {
+        for (let c = minC; c <= maxC; c++) {
+          if (hasVal(c, maxR + 1)) { maxR++; expanded = true; break; }
+        }
+      }
+    }
+
+    return `${colIndexToLetter(minC)}${minR}:${colIndexToLetter(maxC)}${maxR}`;
+  }
+
+  formatAsTable(styleId) {
+    if (!this.workbook) return;
+    const sheet = this.getActiveSheet();
+    const stDef = TABLE_STYLES[styleId] || TABLE_STYLES['light-5'];
+
+    // Se já está dentro de uma tabela existente, apenas troca o estilo!
+    const existing = this.getActiveTable();
+    if (existing) {
+      this.pushUndo();
+      existing.style = stDef.id;
+      this.isDirty = true;
+      this.setActiveTab('table-design');
+      this.renderAll();
+      this.showToast(`Estilo alterado para ${stDef.name}`);
+      this.notifyChallenges({ type: 'format_table', style: stDef.id, range: existing.range, tableName: existing.name });
+      return;
+    }
+
+    let rangeStr = null;
+    if (this.selection.type === 'range' && this.selection.rangeStart && this.selection.rangeEnd) {
+      const a = parseCellRef(this.selection.rangeStart);
+      const b = parseCellRef(this.selection.rangeEnd);
+      if (a && b) {
+        rangeStr = `${colIndexToLetter(Math.min(a.col, b.col))}${Math.min(a.row, b.row)}:${colIndexToLetter(Math.max(a.col, b.col))}${Math.max(a.row, b.row)}`;
+      }
+    } else {
+      rangeStr = this.detectContiguousRange(this.activeCell, sheet);
+    }
+
+    if (!rangeStr) {
+      this.audio?.playError();
+      this.showToast('Selecione uma célula dentro dos dados (ou um intervalo) para formatar como tabela.');
+      return;
+    }
+
+    this.pushUndo();
+    const nextNum = (sheet.tables?.length || 0) + 1;
+    const tbl = {
+      id: `tbl_${Date.now()}_${nextNum}`,
+      name: `Tabela${nextNum}`,
+      range: rangeStr,
+      style: stDef.id,
+      filters: {}
+    };
+    sheet.tables.push(tbl);
+    this.isDirty = true;
+    this.activeTab = 'table-design';
+    this.renderAll();
+    this.setActiveTab('table-design');
+    this.showToast(`Tabela ${tbl.name} (${rangeStr}) criada — ${stDef.name}!`);
+    this.notifyChallenges({ type: 'format_table', style: stDef.id, range: rangeStr, tableName: tbl.name });
+  }
+
+  changeActiveTableStyle(styleId) {
+    const tbl = this.getActiveTable();
+    if (!tbl || !TABLE_STYLES[styleId]) return;
+    this.pushUndo();
+    tbl.style = styleId;
+    this.isDirty = true;
+    this.renderAll();
+    this.showToast(`Tabela "${tbl.name}": ${TABLE_STYLES[styleId].name}`);
+    this.notifyChallenges({ type: 'format_table', style: styleId, range: tbl.range, tableName: tbl.name });
+  }
+
+  startEditingTableName(tbl) {
+    if (!tbl) return;
+    this.editingTableName = {
+      tableId: tbl.id,
+      value: tbl.name,
+      replaceOnFirst: true
+    };
+    this.renderRibbonBody();
+    this.inputOverlay?.showKeyboard();
+  }
+
+  commitTableNameEdit() {
+    if (!this.editingTableName || !this.workbook) return;
+    const sheet = this.getActiveSheet();
+    const tbl = (sheet?.tables || []).find((t) => t.id === this.editingTableName.tableId);
+    const clean = this.editingTableName.value.trim().replace(/\s+/g, '');
+    this.editingTableName = null;
+    if (tbl && clean && clean !== tbl.name) {
+      this.pushUndo();
+      tbl.name = clean;
+      this.isDirty = true;
+      this.renderAll();
+      this.showToast(`Nome da tabela alterado para "${clean}"!`);
+      this.notifyChallenges({ type: 'rename_table', tableName: clean, range: tbl.range });
+    } else {
+      this.renderRibbonBody();
+    }
+  }
+
+  convertActiveTableToRange() {
+    const tbl = this.getActiveTable();
+    const sheet = this.getActiveSheet();
+    if (!tbl || !sheet) return;
+
+    this.pushUndo();
+    const b = this.parseTableBounds(tbl);
+    const stDef = TABLE_STYLES[tbl.style] || TABLE_STYLES['light-5'];
+    // Mantém visual clássico sutil no cabeçalho após converter
+    if (b) {
+      for (let c = b.minC; c <= b.maxC; c++) {
+        const hid = `${colIndexToLetter(c)}${b.minR}`;
+        sheet.styles[hid] = {
+          ...(sheet.styles[hid] || {}),
+          bold: true,
+          border: true,
+          bg: sheet.styles[hid]?.bg || stDef.stripeBg
+        };
+      }
+    }
+    sheet.tables = sheet.tables.filter((t) => t.id !== tbl.id);
+    sheet.convertedFromTable = true;
+    this.editingTableName = null;
+    this.isDirty = true;
+    this.setActiveTab('inicio');
+    this.renderAll();
+    this.showToast(`Tabela "${tbl.name}" convertida em intervalo clássico!`);
+    this.notifyChallenges({ type: 'convert_to_range', tableName: tbl.name });
+  }
+
+  getHiddenRowsSet(sheet) {
+    const hidden = new Set();
+    for (const tbl of sheet?.tables || []) {
+      const filters = tbl.filters || {};
+      const activeCols = Object.keys(filters).filter((k) => Array.isArray(filters[k]));
+      if (activeCols.length === 0) continue;
+      const b = this.parseTableBounds(tbl);
+      if (!b) continue;
+      for (let r = b.minR + 1; r <= b.maxR; r++) {
+        for (const colKey of activeCols) {
+          const colIdx = parseInt(colKey, 10);
+          const allowedNorm = new Set(filters[colKey].map((v) => normalizeName(v)));
+          const id = `${colIndexToLetter(colIdx)}${r}`;
+          const ev = evaluateCell(id, sheet);
+          const cellVal = ev.ok ? String(ev.value ?? '') : String(sheet.cells?.[id] ?? '');
+          if (!allowedNorm.has(normalizeName(cellVal))) {
+            hidden.add(r);
+            break;
+          }
+        }
+      }
+    }
+    return hidden;
+  }
+
+  clearTableFilters(tableId) {
+    const sheet = this.getActiveSheet();
+    const tbl = (sheet?.tables || []).find((t) => t.id === tableId);
+    if (!tbl) return;
+    this.pushUndo();
+    tbl.filters = {};
+    this.isDirty = true;
+    this.renderAll();
+    this.showToast('Filtros da tabela limpos.');
+    this.notifyChallenges({ type: 'table_filter', tableName: tbl.name, cleared: true });
+  }
+
+  /* ========================================================================
+     V3: LARGURA DA COLUNA & AUTOAJUSTE
+     ======================================================================== */
+  getTargetColumnsForWidth() {
+    if (this.selection.type === 'all') {
+      return { isAll: true, cols: [] };
+    }
+    if (this.selection.type === 'cols' && this.selection.cols.length > 0) {
+      return { isAll: false, cols: [...this.selection.cols] };
+    }
+    if (this.selection.type === 'range' && this.selection.rangeStart && this.selection.rangeEnd) {
+      const a = parseCellRef(this.selection.rangeStart);
+      const b = parseCellRef(this.selection.rangeEnd);
+      if (a && b) {
+        const cols = [];
+        for (let c = Math.min(a.col, b.col); c <= Math.max(a.col, b.col); c++) cols.push(c);
+        return { isAll: false, cols };
+      }
+    }
+    // Se estiver dentro de uma tabela sem selecionar coluna única, aplica a todas as colunas da tabela!
+    const tbl = this.getActiveTable();
+    if (tbl) {
+      const b = this.parseTableBounds(tbl);
+      if (b) {
+        const cols = [];
+        for (let c = b.minC; c <= b.maxC; c++) cols.push(c);
+        return { isAll: false, cols };
+      }
+    }
+    const ref = parseCellRef(this.activeCell);
+    return { isAll: false, cols: [ref ? ref.col : 0] };
+  }
+
+  promptColumnWidth() {
+    if (!this.workbook) return;
+    const sheet = this.getActiveSheet();
+    const { isAll, cols } = this.getTargetColumnsForWidth();
+    const colLabels = isAll ? 'TODAS' : cols.map((c) => colIndexToLetter(c)).join(', ');
+    const currentU = isAll
+      ? (sheet.defaultColWidthUnits || 12)
+      : (sheet.colWidthUnits?.[cols[0]] ?? Math.round((sheet.colWidths?.[cols[0]] || 88) / 7.5));
+
+    this.openDialog({
+      title: 'Largura da Coluna',
+      label: isAll ? 'Nova largura para TODAS as colunas:' : `Largura da(s) coluna(s) ${colLabels}:`,
+      initialValue: String(currentU),
+      hint: 'Digite o valor exato (ex.: 22, 20 ou 10) no mini-teclado e clique em OK.',
+      numericOnly: true,
+      onConfirm: (val) => {
+        const num = parseFloat(String(val).replace(',', '.'));
+        if (Number.isNaN(num) || num < 3 || num > 60) {
+          this.audio?.playError();
+          this.showToast('Informe uma largura entre 3 e 60.');
+          return;
+        }
+        this.pushUndo();
+        const px = Math.max(38, Math.min(340, Math.round(num * 7.5)));
+        if (isAll) {
+          sheet.defaultColWidthUnits = num;
+          for (let c = 0; c < COLS_COUNT; c++) {
+            sheet.colWidths[c] = px;
+            sheet.colWidthUnits[c] = num;
+          }
+        } else {
+          for (const c of cols) {
+            sheet.colWidths[c] = px;
+            sheet.colWidthUnits[c] = num;
+          }
+        }
+        this.isDirty = true;
+        this.renderAll();
+        this.showToast(`Largura da(s) coluna(s) ${colLabels} definida para ${num}.`);
+        this.notifyChallenges({ type: 'col_width', cols, value: num, all: isAll });
+      }
+    });
+  }
+
+  autoFitSelectedColumns() {
+    if (!this.workbook) return;
+    const sheet = this.getActiveSheet();
+    const { isAll, cols } = this.getTargetColumnsForWidth();
+    const targetCols = isAll ? Array.from({ length: COLS_COUNT }, (_, i) => i) : cols;
+    const { covered: mergeCovered } = this.buildMergeMaps(sheet);
+
+    this.pushUndo();
+    const autoSet = new Set(sheet.autoFittedCols || []);
+
+    for (const c of targetCols) {
+      let maxChars = 6;
+      const colLetter = colIndexToLetter(c);
+      for (let r = 1; r <= ROWS_COUNT; r++) {
+        const id = `${colLetter}${r}`;
+        if (mergeCovered.has(id)) continue;
+        // Ignora células mescladas horizontalmente (como A1:G1) para não esticar coluna A!
+        const m = this.getMergeAtCell(id);
+        if (m && m.maxC > m.minC) continue;
+        const ev = evaluateCell(id, sheet);
+        if (!ev.ok || ev.value === '') continue;
+        const style = sheet.styles?.[id] || {};
+        let txt = String(ev.value);
+        const parsedNum = typeof ev.value === 'number' ? ev.value : parsePtBrNumber(ev.value);
+        if (!Number.isNaN(parsedNum) && !txt.includes('/')) {
+          txt = style.currency ? formatPtBrNumber(parsedNum, { currency: true }) : formatPtBrNumber(parsedNum);
+        }
+        if (txt.length > maxChars) maxChars = txt.length;
+      }
+      const px = Math.max(54, Math.min(240, Math.round(maxChars * 7.6 + 22)));
+      sheet.colWidths[c] = px;
+      sheet.colWidthUnits[c] = Math.round(px / 7.5);
+      autoSet.add(c);
+    }
+
+    sheet.autoFittedCols = [...autoSet];
+    this.isDirty = true;
+    this.renderAll();
+    const labels = targetCols.map((c) => colIndexToLetter(c)).join(', ');
+    this.showToast(`AutoAjuste aplicado nas colunas: ${labels}`);
+    this.notifyChallenges({ type: 'autofit_cols', cols: targetCols });
+  }
+
+  /* ========================================================================
+     V3: POPOVERS DA FAIXA DE OPÇÕES E FILTRO DE COLUNA DE TABELA
+     ======================================================================== */
+  showRibbonPopover(anchorEl, buildContent) {
+    const pop = this.dom.ribbonPopover;
+    if (!pop) return;
+    pop.innerHTML = '';
+    buildContent(pop);
+    pop.classList.remove('hidden');
+
+    const rect = anchorEl?.getBoundingClientRect?.() || { left: 100, bottom: 72 };
+    const pw = pop.offsetWidth || 230;
+    const ph = pop.offsetHeight || 200;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - pw - 8));
+    const top = Math.max(36, Math.min(rect.bottom + 4, window.innerHeight - ph - 8));
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  closeRibbonPopover() {
+    this.dom.ribbonPopover?.classList.add('hidden');
+  }
+
+  openFillColorPopover(anchorEl) {
+    this.showRibbonPopover(anchorEl, (pop) => {
+      pop.innerHTML = '<div class="rp-title">Cor de Preenchimento</div>';
+      for (const item of NAMED_FILL_COLORS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'rp-item';
+        btn.setAttribute('data-fill-name', item.name);
+        btn.innerHTML = `
+          <span class="rp-swatch" style="background:${item.bg || '#ffffff'}"></span>
+          <span>${item.name}</span>
+        `;
+        btn.addEventListener('click', () => {
+          this.audio?.playClick();
+          this.closeRibbonPopover();
+          this.applyNamedFillColor(item.bg, item.name);
+        });
+        pop.appendChild(btn);
+      }
+    });
+  }
+
+  openOrientationPopover(anchorEl) {
+    const opts = [
+      { id: '', label: 'Texto Padrão (0°)' },
+      { id: 'up', label: 'Girar Texto Para Cima' },
+      { id: 'down', label: 'Girar Texto Para Baixo' }
+    ];
+    this.showRibbonPopover(anchorEl, (pop) => {
+      pop.innerHTML = '<div class="rp-title">Orientação do Texto</div>';
+      for (const opt of opts) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'rp-item';
+        btn.setAttribute('data-rotate-opt', opt.id || 'none');
+        btn.textContent = opt.label;
+        btn.addEventListener('click', () => {
+          this.audio?.playClick();
+          this.closeRibbonPopover();
+          this.setTextRotation(opt.id);
+        });
+        pop.appendChild(btn);
+      }
+    });
+  }
+
+  openTableStylePopover(anchorEl) {
+    this.showRibbonPopover(anchorEl, (pop) => {
+      pop.innerHTML = '<div class="rp-title">Formatar como Tabela</div>';
+      for (const st of Object.values(TABLE_STYLES)) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'rp-item';
+        btn.setAttribute('data-table-style', st.id);
+        btn.innerHTML = `
+          <span class="rp-tbl-preview">
+            <span style="background:${st.headerBg};border-bottom:2px solid ${st.headerBorder}"></span>
+            <span style="background:${st.stripeBg}"></span>
+            <span style="background:${st.baseBg}"></span>
+          </span>
+          <span>${st.name}</span>
+        `;
+        btn.addEventListener('click', () => {
+          this.audio?.playClick();
+          this.closeRibbonPopover();
+          this.formatAsTable(st.id);
+        });
+        pop.appendChild(btn);
+      }
+    });
+  }
+
+  openFormatMenuPopover(anchorEl) {
+    const items = [
+      { id: 'row-height', label: '↕ Altura da Linha...', fn: () => this.promptRowHeight(false) },
+      { id: 'row-height-all', label: '↕ Altura de TODAS as Linhas...', fn: () => this.promptRowHeight(true) },
+      { id: 'col-width', label: '↔ Largura da Coluna...', fn: () => this.promptColumnWidth() },
+      { id: 'col-autofit', label: '⇔ AutoAjuste da Largura da Coluna', fn: () => this.autoFitSelectedColumns() }
+    ];
+    this.showRibbonPopover(anchorEl, (pop) => {
+      pop.innerHTML = '<div class="rp-title">Formatar · Tamanho da Célula</div>';
+      for (const it of items) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'rp-item';
+        btn.setAttribute('data-format-opt', it.id);
+        btn.textContent = it.label;
+        btn.addEventListener('click', () => {
+          this.audio?.playClick();
+          this.closeRibbonPopover();
+          it.fn();
+        });
+        pop.appendChild(btn);
+      }
+    });
+  }
+
+  openTableFilterPopover(tbl, colIdx, anchorEl) {
+    const sheet = this.getActiveSheet();
+    const b = this.parseTableBounds(tbl);
+    if (!sheet || !b) return;
+
+    const headerLabel = sheet.cells?.[`${colIndexToLetter(colIdx)}${b.minR}`] || colIndexToLetter(colIdx);
+    const uniqueVals = [];
+    const seen = new Set();
+    for (let r = b.minR + 1; r <= b.maxR; r++) {
+      const id = `${colIndexToLetter(colIdx)}${r}`;
+      const ev = evaluateCell(id, sheet);
+      const val = ev.ok ? String(ev.value ?? '') : String(sheet.cells?.[id] ?? '');
+      const key = normalizeName(val);
+      if (!seen.has(key)) {
+        seen.add(key);
+        uniqueVals.push(val);
+      }
+    }
+
+    const currentAllowed = Array.isArray(tbl.filters?.[colIdx])
+      ? new Set(tbl.filters[colIdx].map((v) => normalizeName(v)))
+      : null;
+
+    const selectedVals = new Set(
+      uniqueVals.filter((v) => (!currentAllowed ? true : currentAllowed.has(normalizeName(v))))
+    );
+
+    this.showRibbonPopover(anchorEl, (pop) => {
+      const title = document.createElement('div');
+      title.className = 'rp-title';
+      title.textContent = `Filtrar: ${headerLabel}`;
+      pop.appendChild(title);
+
+      const list = document.createElement('div');
+      list.className = 'rp-filter-list';
+
+      const checkboxes = [];
+      // Selecionar Tudo
+      const allRow = document.createElement('label');
+      allRow.className = 'rp-filter-row';
+      const allCb = document.createElement('input');
+      allCb.type = 'checkbox';
+      allCb.checked = selectedVals.size === uniqueVals.length;
+      allCb.setAttribute('data-filter-select-all', 'true');
+      allRow.appendChild(allCb);
+      const allSpan = document.createElement('span');
+      allSpan.innerHTML = '<strong>(Selecionar Tudo)</strong>';
+      allRow.appendChild(allSpan);
+      list.appendChild(allRow);
+
+      allCb.addEventListener('change', () => {
+        selectedVals.clear();
+        if (allCb.checked) uniqueVals.forEach((v) => selectedVals.add(v));
+        checkboxes.forEach((cb) => { cb.checked = allCb.checked; });
+      });
+
+      for (const val of uniqueVals) {
+        const row = document.createElement('label');
+        row.className = 'rp-filter-row';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = selectedVals.has(val);
+        cb.setAttribute('data-filter-val', val);
+        cb.addEventListener('change', () => {
+          if (cb.checked) selectedVals.add(val);
+          else selectedVals.delete(val);
+          allCb.checked = selectedVals.size === uniqueVals.length;
+        });
+        checkboxes.push(cb);
+        row.appendChild(cb);
+        const sp = document.createElement('span');
+        sp.textContent = val || '(Vazias)';
+        row.appendChild(sp);
+        list.appendChild(row);
+      }
+      pop.appendChild(list);
+
+      const actions = document.createElement('div');
+      actions.className = 'rp-filter-actions';
+
+      const btnClear = document.createElement('button');
+      btnClear.type = 'button';
+      btnClear.className = 'excel-secondary-btn';
+      btnClear.textContent = 'Limpar';
+      btnClear.addEventListener('click', () => {
+        this.audio?.playClick();
+        this.pushUndo();
+        if (tbl.filters) delete tbl.filters[colIdx];
+        this.closeRibbonPopover();
+        this.isDirty = true;
+        this.renderAll();
+        this.notifyChallenges({ type: 'table_filter', tableName: tbl.name, col: colIdx, values: null });
+      });
+
+      const btnOk = document.createElement('button');
+      btnOk.type = 'button';
+      btnOk.className = 'excel-primary-btn';
+      btnOk.setAttribute('data-filter-apply', 'true');
+      btnOk.textContent = 'OK';
+      btnOk.addEventListener('click', () => {
+        this.audio?.playClick();
+        this.pushUndo();
+        if (!tbl.filters) tbl.filters = {};
+        if (selectedVals.size === uniqueVals.length || selectedVals.size === 0) {
+          delete tbl.filters[colIdx];
+        } else {
+          tbl.filters[colIdx] = [...selectedVals];
+        }
+        this.closeRibbonPopover();
+        this.isDirty = true;
+        this.renderAll();
+        const chosen = tbl.filters[colIdx] ? tbl.filters[colIdx].join(', ') : 'Todos';
+        this.showToast(`Filtro "${headerLabel}": ${chosen}`);
+        this.notifyChallenges({ type: 'table_filter', tableName: tbl.name, col: colIdx, values: tbl.filters[colIdx] || null });
+      });
+
+      actions.appendChild(btnClear);
+      actions.appendChild(btnOk);
+      pop.appendChild(actions);
+    });
+  }
+
+  /* ========================================================================
+     V3: MODAL LOCALIZAR E SUBSTITUIR (Ctrl+U — 100% MINI-TECLADO PC)
+     ======================================================================== */
+  openFindReplace() {
+    if (!this.workbook) return;
+    this.closeRibbonPopover();
+    this.closeContextMenu();
+    if (this.isEditing) this.commitCellEditing();
+    this.editingTableName = null;
+
+    this.findReplace = {
+      activeField: 'find',
+      find: '',
+      replace: '',
+      formatBg: '',
+      formatBgName: 'Sem preenchimento'
+    };
+    this.dom.findReplaceModal?.classList.remove('hidden');
+    this.renderFindReplaceModal();
+    this.inputOverlay?.showKeyboard();
+  }
+
+  closeFindReplace() {
+    this.findReplace = null;
+    this.dom.findReplaceModal?.classList.add('hidden');
+  }
+
+  renderFindReplaceModal() {
+    if (!this.findReplace) return;
+    const fr = this.findReplace;
+    if (this.dom.frFindValue) this.dom.frFindValue.textContent = fr.find;
+    if (this.dom.frReplaceValue) this.dom.frReplaceValue.textContent = fr.replace;
+
+    const findActive = fr.activeField === 'find';
+    this.dom.frFindField?.classList.toggle('active', findActive);
+    this.dom.frFindCursor?.classList.toggle('hidden', !findActive);
+    this.dom.frReplaceField?.classList.toggle('active', !findActive);
+    this.dom.frReplaceCursor?.classList.toggle('hidden', findActive);
+
+    if (this.dom.frFormatStatus) {
+      this.dom.frFormatStatus.textContent = `Formato: ${fr.formatBgName}`;
+    }
+
+    const swContainer = this.dom.frFormatSwatches;
+    if (swContainer) {
+      swContainer.innerHTML = '';
+      const quickColors = [
+        { name: 'Sem preenchimento', bg: '' },
+        { name: 'Azul Claro', bg: '#00b0f0' },
+        { name: 'Azul 80%', fullName: 'Azul, Ênfase 1, Mais Claro 80%', bg: '#d9e1f2' },
+        { name: 'Amarelo Claro', bg: '#fef08a' },
+        { name: 'Verde Claro', bg: '#dcfce7' }
+      ];
+      for (const c of quickColors) {
+        const realName = c.fullName || c.name;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `fr-swatch-btn ${fr.formatBg === c.bg ? 'active' : ''}`;
+        btn.setAttribute('data-fr-color', realName);
+        btn.innerHTML = `<span class="fr-swatch-dot" style="background:${c.bg || '#ffffff'}"></span>${c.name}`;
+        btn.addEventListener('click', () => {
+          this.audio?.playClick();
+          fr.formatBg = c.bg;
+          fr.formatBgName = realName;
+          this.renderFindReplaceModal();
+        });
+        swContainer.appendChild(btn);
+      }
+    }
+  }
+
+  executeReplaceAll() {
+    if (!this.findReplace || !this.workbook) return;
+    const sheet = this.getActiveSheet();
+    const needle = this.findReplace.find.trim();
+    const repl = this.findReplace.replace;
+    const fmtBg = this.findReplace.formatBg;
+    const fmtName = this.findReplace.formatBgName;
+
+    if (!needle) {
+      this.audio?.playError();
+      this.showToast('Digite o texto em "Localizar" primeiro.');
+      return;
+    }
+
+    const needleNorm = normalizeName(needle);
+    const escapedNeedle = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const exactCiRegex = new RegExp(escapedNeedle, 'gi');
+
+    let replacedCount = 0;
+    this.pushUndo();
+
+    for (const [cellId, val] of Object.entries(sheet.cells || {})) {
+      const str = String(val ?? '');
+      if (!str) continue;
+      let matched = false;
+      let nextStr = str;
+
+      if (exactCiRegex.test(str)) {
+        exactCiRegex.lastIndex = 0;
+        nextStr = str.replace(exactCiRegex, repl);
+        matched = true;
+      } else if (normalizeName(str) === needleNorm) {
+        nextStr = repl;
+        matched = true;
+      } else if (normalizeName(str).includes(needleNorm)) {
+        // Substituição preservando caso sem acento digitado
+        const stripIdx = normalizeName(str).indexOf(needleNorm);
+        nextStr = str.slice(0, stripIdx) + repl + str.slice(stripIdx + needle.length);
+        matched = true;
+      }
+
+      if (matched) {
+        sheet.cells[cellId] = nextStr;
+        if (fmtBg) {
+          sheet.styles[cellId] = {
+            ...(sheet.styles[cellId] || {}),
+            bg: fmtBg,
+            bgName: fmtName
+          };
+        }
+        replacedCount++;
+      }
+    }
+
+    if (replacedCount > 0) {
+      this.isDirty = true;
+      this.closeFindReplace();
+      this.renderAll();
+      this.showToast(`${replacedCount} substituição(ões) concluída(s)!`);
+      this.notifyChallenges({ type: 'replace_all', find: needle, replace: repl, count: replacedCount, formatBgName: fmtName });
+    } else {
+      this.undoStack.pop();
+      this.audio?.playError();
+      this.showToast(`Nenhuma ocorrência de "${needle}" encontrada.`);
+    }
   }
 
   /* ========================================================================
@@ -1763,17 +3284,33 @@ export class ExcelDesktopApp {
      ======================================================================== */
   openContextMenuForSelection(x, y) {
     if (!this.workbook) return;
+    const isColSel = this.selection.type === 'cols';
     const items = [
+      ...(isColSel
+        ? [
+            { label: 'Largura da Coluna...', onClick: () => this.promptColumnWidth() },
+            { label: 'AutoAjuste da Largura da Coluna', onClick: () => this.autoFitSelectedColumns() },
+            { sep: true }
+          ]
+        : []),
       { label: 'Inserir Linha (Acima)', onClick: () => this.insertRowAtSelection('above') },
       { label: 'Inserir Linha (Abaixo)', onClick: () => this.insertRowAtSelection('below') },
       { label: 'Excluir Linha', onClick: () => this.deleteSelectedRow() },
       { sep: true },
       { label: 'Altura da Linha...', onClick: () => this.promptRowHeight(false) },
       { label: 'Altura de TODAS as Linhas...', onClick: () => this.promptRowHeight(true) },
+      ...(!isColSel
+        ? [
+            { label: 'Largura da Coluna...', onClick: () => this.promptColumnWidth() },
+            { label: 'AutoAjuste da Largura da Coluna', onClick: () => this.autoFitSelectedColumns() }
+          ]
+        : []),
       { sep: true },
       { label: 'Inserir Coluna', onClick: () => this.insertColAtSelection() },
       { label: 'Excluir Coluna', onClick: () => this.deleteSelectedCol() },
       { sep: true },
+      { label: this.autoFillMode ? 'Desativar Modo AutoFill' : 'Ativar Modo AutoFill (Alça)', onClick: () => this.setAutoFillMode(!this.autoFillMode) },
+      { label: 'Localizar e Substituir (Ctrl+U)', onClick: () => this.openFindReplace() },
       { label: 'Renomear Planilha Ativa...', onClick: () => this.promptRenameSheet() },
       { label: 'Limpar Conteúdo (DEL)', onClick: () => this.clearSelectedCells() }
     ];
@@ -1857,13 +3394,20 @@ export class ExcelDesktopApp {
   }
 
   /* ========================================================================
-     NOTIFICAÇÃO PARA OS 3 DESAFIOS & TOAST
+     NOTIFICAÇÃO PARA OS DESAFIOS & TOAST
      ======================================================================== */
   getChallengeSnapshot() {
+    const selectedRange =
+      this.selection.type === 'range' && this.selection.rangeStart && this.selection.rangeEnd
+        ? `${this.selection.rangeStart}:${this.selection.rangeEnd}`
+        : null;
     return {
       workbook: this.workbook,
       ribbonMode: this.ribbonMode,
-      selectedRows: this.selection.type === 'rows' ? this.selection.rows : []
+      selectedRows: this.selection.type === 'rows' ? this.selection.rows : [],
+      selectedCols: this.selection.type === 'cols' ? this.selection.cols : [],
+      selectedRange,
+      selectedCells: this.selection.cells || []
     };
   }
 

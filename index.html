@@ -156,6 +156,7 @@
         <button type="button" class="ribbon-tab" data-tab="layout" role="tab">Layout da Página</button>
         <button type="button" class="ribbon-tab" data-tab="formulas" role="tab">Fórmulas</button>
         <button type="button" class="ribbon-tab" data-tab="exibir" role="tab">Exibir</button>
+        <button type="button" id="tab-table-design" class="ribbon-tab contextual-tab hidden" data-tab="table-design" role="tab">Design da Tabela</button>
       </div>
       <div class="ribbon-body" id="ribbon-body"></div>
     </nav>
@@ -169,6 +170,7 @@
       <div id="excel-formula-display" class="excel-formula-display" role="textbox" aria-readonly="true" tabindex="0">
         <span id="excel-formula-text"></span><span id="excel-formula-cursor" class="fb-cursor hidden"></span>
       </div>
+      <button type="button" id="btn-autofill-mode" class="autofill-btn" title="Alternar alça da célula para Preenchimento (AutoFill)" aria-pressed="false">AutoFill</button>
       <button type="button" id="btn-right-click" class="right-click-btn" title="Abrir menu de Clique Direito na seleção atual">Clique Direito ▾</button>
     </div>
 
@@ -201,11 +203,13 @@
         <div class="postit-header">
           <span id="postit-title" class="postit-title">Desafio 1</span>
           <div class="postit-header-btns">
+            <button type="button" id="btn-postit-hint" class="postit-mini-btn" title="Ver dica da etapa atual">💡</button>
             <button type="button" id="btn-postit-collapse" class="postit-mini-btn" title="Recolher/Expandir">▾</button>
             <button type="button" id="btn-postit-close" class="postit-mini-btn" title="Modo Livre">×</button>
           </div>
         </div>
         <div id="postit-body" class="postit-body">
+          <div id="postit-hint-box" class="postit-hint-box hidden"></div>
           <ul id="postit-steps" class="postit-steps"></ul>
         </div>
       </aside>
@@ -245,7 +249,43 @@
     <!-- MENU DE CONTEXTO (CLIQUE DIREITO) -->
     <div id="context-menu" class="context-menu hidden" role="menu"></div>
 
-    <!-- DIÁLOGO INTERNO DO EXCEL (ALTURA DA LINHA / RENOMEAR / SALVAR COMO / ZOOM — SEM TECLADO NATIVO) -->
+    <!-- POPOVER DA FAIXA DE OPÇÕES E FILTROS (TABELA / CORES / ORIENTAÇÃO / FORMATAR / FILTRO) -->
+    <div id="ribbon-popover" class="ribbon-popover hidden" role="dialog" aria-label="Opções do Excel"></div>
+
+    <!-- MODAL LOCALIZAR E SUBSTITUIR (100% OPERADO PELO MINI-TECLADO PC, ZERO TECLADO NATIVO) -->
+    <div id="find-replace-modal" class="fr-modal hidden" role="dialog" aria-modal="true" aria-label="Localizar e Substituir">
+      <div class="excel-dialog-header">
+        <span>🔍 Localizar e Substituir (Ctrl+U)</span>
+        <button type="button" id="btn-fr-close" class="dialog-x-btn" aria-label="Fechar">×</button>
+      </div>
+      <div class="fr-body">
+        <div class="fr-row">
+          <span class="fr-label">Localizar:</span>
+          <div id="fr-find-field" class="dialog-readonly-field fr-field active" role="textbox" aria-readonly="true" data-fr-field="find">
+            <span id="fr-find-value"></span><span id="fr-find-cursor" class="fb-cursor"></span>
+          </div>
+        </div>
+        <div class="fr-row">
+          <span class="fr-label">Substituir por:</span>
+          <div id="fr-replace-field" class="dialog-readonly-field fr-field" role="textbox" aria-readonly="true" data-fr-field="replace">
+            <span id="fr-replace-value"></span><span id="fr-replace-cursor" class="fb-cursor hidden"></span>
+          </div>
+        </div>
+        <div class="fr-format-row">
+          <span class="fr-label">Formatar Subst.:</span>
+          <div id="fr-format-swatches" class="fr-swatches"></div>
+        </div>
+      </div>
+      <div class="fr-footer">
+        <span id="fr-format-status" class="fr-format-status">Formato: Sem preenchimento</span>
+        <div class="fr-actions">
+          <button type="button" id="btn-fr-cancel" class="excel-secondary-btn">Fechar</button>
+          <button type="button" id="btn-fr-replace-all" class="excel-primary-btn">Substituir Tudo</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- DIÁLOGO INTERNO DO EXCEL (ALTURA DA LINHA / LARGURA / RENOMEAR / SALVAR COMO / ZOOM — SEM TECLADO NATIVO) -->
     <div id="excel-dialog" class="excel-dialog-backdrop hidden" role="dialog" aria-modal="true">
       <div class="excel-dialog-box">
         <div class="excel-dialog-header">

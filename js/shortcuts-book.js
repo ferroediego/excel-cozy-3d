@@ -26,7 +26,8 @@ const SHORTCUT_CATEGORIES = [
     id: 'selecao',
     label: 'Seleção',
     items: [
-      { keys: 'CTRL + Clique', desc: 'Selecionar linhas ou células não adjacentes (ex.: 7, 9 e 11)' },
+      { keys: 'CTRL + Clique', desc: 'Selecionar linhas, colunas ou células não adjacentes (ex.: 7, 9 e 11)' },
+      { keys: 'SHIFT + Clique', desc: 'Selecionar intervalo contínuo de células ou colunas (ex.: B até G)' },
       { keys: 'SHIFT + Setas', desc: 'Expandir seleção de células sequenciais' },
       { keys: 'SHIFT + Espaço', desc: 'Selecionar a linha inteira' },
       { keys: 'CTRL + Espaço', desc: 'Selecionar a coluna inteira' },
@@ -42,6 +43,7 @@ const SHORTCUT_CATEGORIES = [
       { keys: 'ESC', desc: 'Cancelar edição atual sem alterar a célula' },
       { keys: 'ALT + ENTER', desc: 'Inserir quebra de linha dentro da mesma célula' },
       { keys: 'DEL', desc: 'Limpar conteúdo das células selecionadas' },
+      { keys: 'CTRL + U', desc: 'Abrir Localizar e Substituir (PT-BR)' },
       { keys: 'CTRL + C', desc: 'Copiar célula ou seleção' },
       { keys: 'CTRL + X', desc: 'Recortar célula ou seleção' },
       { keys: 'CTRL + V', desc: 'Colar conteúdo na célula ativa' },
@@ -55,8 +57,9 @@ const SHORTCUT_CATEGORIES = [
     items: [
       { keys: 'CTRL + N', desc: 'Aplicar ou remover Negrito (PT-BR)' },
       { keys: 'CTRL + I', desc: 'Aplicar ou remover Itálico' },
-      { keys: 'CTRL + S', desc: 'Sublinhado (ou Salvar no padrão universal)' },
-      { keys: 'Clique Dir. → Altura', desc: 'Definir altura exata da(s) linha(s) (ex.: 25)' },
+      { keys: 'Formatar Tabela', desc: 'Criar tabela com estilos, filtros e guia Design da Tabela' },
+      { keys: 'Mesclar / Girar', desc: 'Mesclar células, Alinhar no Meio e Girar Texto Para Cima' },
+      { keys: 'Formatar ▾', desc: 'Altura da Linha, Largura da Coluna e AutoAjuste' },
       { keys: 'R$ (Moeda)', desc: 'Formatar valor numérico como Reais (R$)' },
       { keys: 'Quebrar Texto', desc: 'Ajustar texto longo em várias linhas na célula' }
     ]
@@ -69,6 +72,7 @@ const SHORTCUT_CATEGORIES = [
       { keys: '; (Ponto e vírgula)', desc: 'Separador oficial de argumentos em PT-BR' },
       { keys: ': (Dois pontos)', desc: 'Define intervalo contínuo (ex.: C2:C12)' },
       { keys: '=SOMA(C2:C12)', desc: 'Soma todos os valores do intervalo' },
+      { keys: '=SOMA(ResumoCidades)', desc: 'Usa o nome de uma Tabela diretamente na fórmula' },
       { keys: '=MÉDIA(C2:C12)', desc: 'Calcula a média aritmética' },
       { keys: '=MÁXIMO(C2:C12)', desc: 'Retorna o maior valor do intervalo' },
       { keys: '=MÍNIMO(C2:C12)', desc: 'Retorna o menor valor do intervalo' },

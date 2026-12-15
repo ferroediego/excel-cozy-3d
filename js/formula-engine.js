@@ -115,8 +115,155 @@ export function evaluateCell(cellId, sheet, visited = new Set()) {
   return { ...res, isFormula: true };
 }
 
+/** Resolve uma referência estruturada de tabela (ex.: ResumoCidades, ResumoCidades[Jan], ResumoCidades[Jan]:ResumoCidades[Dez]) em lista de cellIds */
+export function resolveTableReference(refStr, sheet) {
+  const tables = sheet?.tables;
+  if (!Array.isArray(tables) || tables.length === 0) return null;
+
+  const s = String(refStr ?? '').trim();
+  // Caso 1: Tabela[ColA]:Tabela[ColB]
+  const dualCol = /^([A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_.]*)\[\s*([^\]]+)\s*\]\s*:\s*([A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_.]*)\[\s*([^\]]+)\s*\]$/i.exec(s);
+  // Caso 2: Tabela[[ColA]:[ColB]]
+  const nestedDual = /^([A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_.]*)\[\s*\[([^\]]+)\]\s*:\s*\[([^\]]+)\]\s*\]$/i.exec(s);
+  // Caso 3: Tabela[Col] ou Tabela[#Dados]
+  const singleCol = /^([A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_.]*)\[\s*([^\]]+)\s*\]$/i.exec(s);
+  // Caso 4: Tabela inteira (ex.: ResumoCidades)
+  const wholeTbl = /^([A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_.]*)$/i.exec(s);
+
+  const findTable = (name) => {
+    const target = normalizeName(name);
+    return tables.find((t) => normalizeName(t.name) === target) || null;
+  };
+
+  const getBounds = (tbl) => {
+    const parts = String(tbl.range || '').split(':');
+    if (parts.length !== 2) return null;
+    const a = parseCellRef(parts[0]);
+    const b = parseCellRef(parts[1]);
+    if (!a || !b) return null;
+    return {
+      minC: Math.min(a.col, b.col),
+      maxC: Math.max(a.col, b.col),
+      minR: Math.min(a.row, b.row),
+      maxR: Math.max(a.row, b.row)
+    };
+  };
+
+  const findHeaderCol = (bounds, colLabel) => {
+    const target = normalizeName(colLabel);
+    for (let c = bounds.minC; c <= bounds.maxC; c++) {
+      const hdr = sheet.cells?.[`${colIndexToLetter(c)}${bounds.minR}`];
+      if (normalizeName(hdr) === target) return c;
+    }
+    return -1;
+  };
+
+  const collectRect = (minC, maxC, minR, maxR) => {
+    const out = [];
+    for (let r = minR; r <= maxR; r++) {
+      for (let c = minC; c <= maxC; c++) {
+        out.push(`${colIndexToLetter(c)}${r}`);
+      }
+    }
+    return out;
+  };
+
+  if (dualCol) {
+    const tbl = findTable(dualCol[1]);
+    if (!tbl) return null;
+    const b = getBounds(tbl);
+    if (!b) return null;
+    const c1 = findHeaderCol(b, dualCol[2]);
+    const c2 = findHeaderCol(b, dualCol[4]);
+    if (c1 < 0 || c2 < 0) return null;
+    const dataStart = Math.min(b.maxR, b.minR + 1);
+    return collectRect(Math.min(c1, c2), Math.max(c1, c2), dataStart, b.maxR);
+  }
+
+  if (nestedDual) {
+    const tbl = findTable(nestedDual[1]);
+    if (!tbl) return null;
+    const b = getBounds(tbl);
+    if (!b) return null;
+    const c1 = findHeaderCol(b, nestedDual[2]);
+    const c2 = findHeaderCol(b, nestedDual[3]);
+    if (c1 < 0 || c2 < 0) return null;
+    const dataStart = Math.min(b.maxR, b.minR + 1);
+    return collectRect(Math.min(c1, c2), Math.max(c1, c2), dataStart, b.maxR);
+  }
+
+  if (singleCol) {
+    const tbl = findTable(singleCol[1]);
+    if (!tbl) return null;
+    const b = getBounds(tbl);
+    if (!b) return null;
+    const spec = normalizeName(singleCol[2]);
+    if (spec === '#DADOS' || spec === '#DATA') {
+      const dataStart = Math.min(b.maxR, b.minR + 1);
+      return collectRect(b.minC, b.maxC, dataStart, b.maxR);
+    }
+    if (spec === '#TUDO' || spec === '#ALL') {
+      return collectRect(b.minC, b.maxC, b.minR, b.maxR);
+    }
+    const cIdx = findHeaderCol(b, singleCol[2]);
+    if (cIdx < 0) return null;
+    const dataStart = Math.min(b.maxR, b.minR + 1);
+    return collectRect(cIdx, cIdx, dataStart, b.maxR);
+  }
+
+  if (wholeTbl) {
+    const tbl = findTable(wholeTbl[1]);
+    if (!tbl) return null;
+    const b = getBounds(tbl);
+    if (!b) return null;
+    const dataStart = Math.min(b.maxR, b.minR + 1);
+    return collectRect(b.minC, b.maxC, dataStart, b.maxR);
+  }
+
+  return null;
+}
+
+/** Desloca referências relativas de uma fórmula para AutoFill (respeitando cifrão $) */
+export function shiftFormula(rawFormula, dCol = 0, dRow = 0) {
+  const str = String(rawFormula ?? '');
+  if (!str.trim().startsWith('=')) return str;
+  // Evita alterar strings entre aspas
+  let out = '';
+  let i = 0;
+  let inQuotes = false;
+  while (i < str.length) {
+    const ch = str[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (!inQuotes && /[A-Za-z$]/.test(ch)) {
+      const rest = str.slice(i);
+      const m = /^(\$?)([A-Z]{1,2})(\$?)(\d+)(?![A-Za-z0-9_(.\[])/i.exec(rest);
+      if (m) {
+        const prev = i > 0 ? str[i - 1] : '';
+        if (!/[A-Za-z0-9_.]/.test(prev)) {
+          const parsed = parseCellRef(`${m[2]}${m[4]}`);
+          if (parsed) {
+            const nextC = m[1] ? parsed.col : Math.max(0, Math.min(25, parsed.col + dCol));
+            const nextR = m[3] ? parsed.row : Math.max(1, Math.min(50, parsed.row + dRow));
+            out += `${m[1]}${colIndexToLetter(nextC)}${m[3]}${nextR}`;
+            i += m[0].length;
+            continue;
+          }
+        }
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 /**
- * Avalia uma string de fórmula PT-BR (ex.: "=SOMA(C2:C12)", "=SE(C2>1000;\"Alto\";\"Normal\")")
+ * Avalia uma string de fórmula PT-BR (ex.: "=SOMA(C2:C12)", "=SOMA(ResumoCidades)", "=SE(C2>1000;\"Alto\";\"Normal\")")
  */
 export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
   const trimmed = String(rawFormula ?? '').trim();
@@ -136,6 +283,14 @@ export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
       const ev = evaluateCell(refId, sheet, visited);
       if (!ev.ok) throw new Error(ev.error || '#REF!');
       if (ev.value === '') return 0;
+      const n = parsePtBrNumber(ev.value);
+      return Number.isNaN(n) ? String(ev.value) : n;
+    };
+
+    const resolveRangeRef = (refId) => {
+      const ev = evaluateCell(refId, sheet, visited);
+      if (!ev.ok) throw new Error(ev.error || '#REF!');
+      if (ev.value === '') return '';
       const n = parsePtBrNumber(ev.value);
       return Number.isNaN(n) ? String(ev.value) : n;
     };
@@ -245,7 +400,12 @@ export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
             if (peek() && peek().type === 'RANGE') {
               const rangeTok = consume();
               const refs = expandRange(rangeTok.value);
-              args.push({ isRange: true, values: refs.map(resolveRef) });
+              args.push({ isRange: true, values: refs.map(resolveRangeRef) });
+            } else if (peek() && peek().type === 'TABLE_REF') {
+              const tblTok = consume();
+              const refs = resolveTableReference(tblTok.value, sheet);
+              if (!refs) throw new Error('#NOME?');
+              args.push({ isRange: true, values: refs.map(resolveRangeRef) });
             } else {
               args.push({ isRange: false, value: parseComparison() });
             }
@@ -264,6 +424,13 @@ export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
       if (tok.type === 'CELL') {
         consume();
         return resolveRef(tok.value);
+      }
+
+      if (tok.type === 'TABLE_REF') {
+        consume();
+        const refs = resolveTableReference(tok.value, sheet);
+        if (!refs || !refs.length) throw new Error('#NOME?');
+        return resolveRef(refs[0]);
       }
 
       throw new Error('#NOME?');
@@ -349,12 +516,12 @@ function tokenize(expr) {
       continue;
     }
 
-    if (/[A-Za-zÀ-ÿ$]/.test(ch)) {
+    if (/[A-Za-zÀ-ÿ_$]/.test(ch)) {
       const rest = expr.slice(i);
-      const rangeMatch = /^(\$?[A-Z]+\$?\d+\s*:\s*\$?[A-Z]+\$?\d+)/i.exec(rest);
-      if (rangeMatch) {
-        tokens.push({ type: 'RANGE', value: rangeMatch[1].replace(/\s+/g, '').toUpperCase() });
-        i += rangeMatch[1].length;
+      const rangeMatch = /^(\$?[A-Z]+\$?\d+)\s*:\s*(\$?[A-Z]+\$?\d+)/i.exec(rest);
+      if (rangeMatch && parseCellRef(rangeMatch[1]) && parseCellRef(rangeMatch[2])) {
+        tokens.push({ type: 'RANGE', value: rangeMatch[0].replace(/\s+/g, '').toUpperCase() });
+        i += rangeMatch[0].length;
         continue;
       }
       const fnMatch = /^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9.]*)\s*(?=\()/i.exec(rest);
@@ -363,10 +530,17 @@ function tokenize(expr) {
         i += fnMatch[1].length;
         continue;
       }
-      const cellMatch = /^(\$?[A-Z]+\$?\d+)/i.exec(rest);
-      if (cellMatch) {
+      const cellMatch = /^(\$?[A-Z]+\$?\d+)(?![A-Za-zÀ-ÿ0-9_.\[])/i.exec(rest);
+      if (cellMatch && parseCellRef(cellMatch[1])) {
         tokens.push({ type: 'CELL', value: cellMatch[1].replace(/\$/g, '').toUpperCase() });
         i += cellMatch[1].length;
+        continue;
+      }
+      // Referência estruturada de tabela (ex.: ResumoCidades, ResumoCidades[Jan], ResumoCidades[Jan]:ResumoCidades[Dez], ResumoCidades[[Jan]:[Dez]])
+      const tblMatch = /^([A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_.]*(?:\[\s*(?:\[[^\]]+\]\s*:\s*\[[^\]]+\]|[^\]]+)\s*\](?:\s*:\s*[A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_.]*\[\s*[^\]]+\s*\])?)?)/.exec(rest);
+      if (tblMatch) {
+        tokens.push({ type: 'TABLE_REF', value: tblMatch[1] });
+        i += tblMatch[1].length;
         continue;
       }
       throw new Error('#NOME?');
@@ -383,6 +557,7 @@ function collectNumbers(args) {
   for (const arg of args) {
     const items = arg.isRange ? arg.values : [arg.value];
     for (const v of items) {
+      if (v === '' || v === null || v === undefined) continue;
       const n = typeof v === 'number' ? v : parsePtBrNumber(v);
       if (!Number.isNaN(n)) nums.push(n);
     }

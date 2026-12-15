@@ -123,7 +123,7 @@ export class InputOverlay {
     }
   }
 
-  /** Atualiza a faixa de autocomplete de fórmulas PT-BR quando o usuário digita '=' */
+  /** Atualiza a faixa de autocomplete de fórmulas PT-BR + nomes de Tabelas quando o usuário digita '=' */
   updateFormulaAutocomplete(editBuffer = '', isEditing = false) {
     const trimmed = String(editBuffer ?? '').trim();
     if (!isEditing || !trimmed.startsWith('=')) {
@@ -134,11 +134,21 @@ export class InputOverlay {
       return;
     }
 
-    const tailMatch = /(?:^=|[+\-*/(;:\s])([A-Za-zÀ-ÿ.]*)$/.exec(trimmed);
+    const tailMatch = /(?:^=|[+\-*/(;:\s])([A-Za-zÀ-ÿ0-9_.]*)$/.exec(trimmed);
     const prefix = tailMatch ? stripAccentsUpper(tailMatch[1]) : '';
+    const insideParens = trimmed.includes('(');
+
+    const tableNames = (this.excel?.getActiveSheetTableNames?.() || []).map((name) => ({
+      token: name,
+      isTable: true
+    }));
+    const fnItems = PTBR_FORMULA_SUGGESTIONS.map((fn) => ({ token: fn, isTable: false }));
+
+    // Dentro de parênteses (ex.: "=SOMA("), prioriza nomes de Tabelas na frente!
+    const pool = insideParens ? [...tableNames, ...fnItems] : [...fnItems, ...tableNames];
     this.autocompleteMatches = prefix
-      ? PTBR_FORMULA_SUGGESTIONS.filter((fn) => stripAccentsUpper(fn).startsWith(prefix))
-      : PTBR_FORMULA_SUGGESTIONS;
+      ? pool.filter((item) => stripAccentsUpper(item.token).startsWith(prefix))
+      : pool;
 
     this.renderAutocompleteStrip();
   }
@@ -160,16 +170,16 @@ export class InputOverlay {
     }
 
     strip.innerHTML = '<span class="ac-label">fx</span>';
-    for (const fn of this.autocompleteMatches) {
+    for (const item of this.autocompleteMatches) {
       const chip = document.createElement('button');
       chip.type = 'button';
-      chip.className = 'ac-chip';
-      chip.textContent = fn;
-      chip.setAttribute('data-ac-fn', fn);
+      chip.className = `ac-chip ${item.isTable ? 'ac-table' : ''}`;
+      chip.textContent = item.isTable ? `⊞ ${item.token}` : item.token;
+      chip.setAttribute('data-ac-fn', item.token);
       chip.addEventListener('click', (e) => {
         e.stopPropagation();
         this.audio?.playKey();
-        this.excel.applyFormulaSuggestion(fn);
+        this.excel.applyFormulaSuggestion(item.token);
       });
       strip.appendChild(chip);
     }
@@ -428,7 +438,7 @@ export class InputOverlay {
       if (['Control', 'Shift', 'Alt', 'Meta', 'Dead'].includes(e.key)) return;
 
       // Impede atalhos do navegador quando em foco no Excel
-      if (ctrl && ['b', 's', 'c', 'v', 'x', 'z', 'y', 'n', 'i', 'f1'].includes(e.key.toLowerCase())) {
+      if (ctrl && ['b', 's', 'c', 'v', 'x', 'z', 'y', 'n', 'i', 'u', 'h', 'l', 'f1'].includes(e.key.toLowerCase())) {
         e.preventDefault();
       }
       if (['Tab', 'F2', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(e.key)) {
