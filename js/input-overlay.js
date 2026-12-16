@@ -19,8 +19,19 @@ const PTBR_FORMULA_SUGGESTIONS = [
   'MÁXIMO(',
   'MÍNIMO(',
   'SE(',
+  'PROCV(',
+  'SOMASE(',
+  'MÉDIASE(',
   'CONT.SE(',
-  'CONT.NÚM('
+  'CONT.VALORES(',
+  'CONT.NÚM(',
+  'E(',
+  'OU(',
+  'MAIOR(',
+  'MENOR(',
+  'ARRED(',
+  'CONCATENAR(',
+  'HOJE()'
 ];
 
 function stripAccentsUpper(str) {
@@ -43,6 +54,7 @@ export class InputOverlay {
     this.lastModTapTime = { ctrl: 0, shift: 0, alt: 0 };
     this.pendingDeadKey = null; // '~' | '´' | '^' | null
     this.autocompleteMatches = [];
+    this.externalKeyHandler = null;
 
     // Estado do Trackpad Virtual
     this.trackpadActive = false;
@@ -291,6 +303,36 @@ export class InputOverlay {
       return name;
     };
 
+    // Faixa compacta de símbolos de fórmula V5 (F4, $, ", <, >, !, &, %)
+    const symBar = document.createElement('div');
+    symBar.className = 'pc-kb-symbar';
+    const symSpecs = [
+      { label: 'F4 ($)', key: 'F4', cls: 'k-sym k-f4', title: 'Travar referência absoluta ($G$1)' },
+      { label: '$', key: '$', cls: 'k-sym' },
+      { label: '"', key: '"', cls: 'k-sym' },
+      { label: '<', key: '<', cls: 'k-sym' },
+      { label: '>', key: '>', cls: 'k-sym' },
+      { label: '!', key: '!', cls: 'k-sym', title: 'Separador de aba (ex.: Produtos!A2:D9)' },
+      { label: '&', key: '&', cls: 'k-sym' },
+      { label: '%', key: '%', cls: 'k-sym' },
+      { label: '[', key: '[', cls: 'k-sym' },
+      { label: ']', key: ']', cls: 'k-sym' }
+    ];
+    for (const sp of symSpecs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `pc-key ${sp.cls}`;
+      btn.textContent = sp.label;
+      if (sp.title) btn.title = sp.title;
+      btn.setAttribute('data-pc-key', sp.key);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.handleVirtualKeyPress(sp.key);
+      });
+      symBar.appendChild(btn);
+    }
+    kb.appendChild(symBar);
+
     const rows = [
       [
         { label: 'ESC', key: 'Escape', cls: 'k-fn' },
@@ -379,6 +421,10 @@ export class InputOverlay {
     this.renderAutocompleteStrip();
   }
 
+  setExternalKeyHandler(fn) {
+    this.externalKeyHandler = typeof fn === 'function' ? fn : null;
+  }
+
   handleModifierTap(mod) {
     this.audio?.playKey();
     const now = performance.now();
@@ -402,7 +448,6 @@ export class InputOverlay {
     const alt = this.isAltActive();
 
     let keyToSend = rawKey;
-    // Letras respeitam Shift (exceto quando Ctrl está ativo para atalho)
     if (!ctrl && !alt && rawKey === '-' && shift) {
       keyToSend = '_';
     } else if (!ctrl && !alt && rawKey.length === 1 && /[A-ZÇ]/.test(rawKey)) {
@@ -417,6 +462,14 @@ export class InputOverlay {
       this.pendingDeadKey = null;
     }
 
+    if (this.externalKeyHandler) {
+      const handled = this.externalKeyHandler({ key: keyToSend, ctrl, shift, alt });
+      if (handled) {
+        this.consumeArmedModifiers();
+        return;
+      }
+    }
+
     this.excel.handleKeyInput({ key: keyToSend, ctrl, shift, alt });
     this.consumeArmedModifiers();
   }
@@ -427,12 +480,14 @@ export class InputOverlay {
   bindPhysicalKeyboard() {
     window.addEventListener('keydown', (e) => {
       const excelView = document.getElementById('excel-view');
-      if (!excelView || excelView.classList.contains('hidden')) return;
+      const excelOpen = Boolean(excelView && !excelView.classList.contains('hidden'));
+      if (!excelOpen && !this.externalKeyHandler) return;
       // Não interceptar se modal do caderno/bloquinho estiver aberto
       if (!document.getElementById('shortcuts-modal')?.classList.contains('hidden')) return;
       if (!document.getElementById('challenges-modal')?.classList.contains('hidden')) return;
-      // Não interceptar range sliders
+      // Não interceptar range sliders nem selects nativos focados
       if (e.target?.tagName === 'INPUT' && e.target.type === 'range') return;
+      if (e.target?.tagName === 'SELECT') return;
 
       const ctrl = e.ctrlKey || e.metaKey || this.isCtrlActive();
       const shift = e.shiftKey || this.isShiftActive();
@@ -440,15 +495,20 @@ export class InputOverlay {
 
       if (['Control', 'Shift', 'Alt', 'Meta', 'Dead'].includes(e.key)) return;
 
-      // Impede atalhos do navegador quando em foco no Excel
       if (ctrl && ['b', 's', 'c', 'v', 'x', 'z', 'y', 'n', 'i', 'u', 'h', 'l', 'p', 'f1'].includes(e.key.toLowerCase())) {
         e.preventDefault();
       }
-      if (['Tab', 'F2', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(e.key)) {
+      if (['Tab', 'F2', 'F4', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(e.key)) {
         e.preventDefault();
       }
 
-      this.excel.handleKeyInput({ key: e.key, ctrl, shift, alt });
+      if (this.externalKeyHandler) {
+        const handled = this.externalKeyHandler({ key: e.key, ctrl, shift, alt });
+        if (handled) return;
+      }
+      if (excelOpen) {
+        this.excel.handleKeyInput({ key: e.key, ctrl, shift, alt });
+      }
     });
   }
 }

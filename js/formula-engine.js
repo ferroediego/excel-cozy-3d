@@ -1,8 +1,11 @@
 /**
  * formula-engine.js — Motor real de cálculo do Excel em Português (Brasil)
- * Suporta colunas A–Z, linhas 1–50, separador ponto e vírgula (;), intervalos (:),
- * números PT-BR (52.367,88), operadores (+, -, *, /, ^, %, &) e funções:
- * SOMA, MÉDIA, MÁXIMO, MÍNIMO, SE, CONT.SE, CONT.NÚM.
+ * Suporta colunas A–Z, linhas 1–10000, referências entre abas (Produtos!$A$2:$D$9),
+ * referências estruturadas de tabela, separador ponto e vírgula (;), intervalos (:),
+ * números PT-BR (52.367,88), operadores (+, -, *, /, ^, %, &), literais VERDADEIRO/FALSO,
+ * referência absoluta ($) com alternância F4 e funções:
+ * SOMA, MÉDIA, MÁXIMO, MÍNIMO, SE, E, OU, PROCV, SOMASE, MÉDIASE,
+ * CONT.SE, CONT.VALORES, CONT.NÚM, MAIOR, MENOR, ARRED, CONCATENAR, HOJE.
  */
 
 export function colIndexToLetter(index) {
@@ -34,23 +37,31 @@ export function parseCellRef(ref, maxRow = 10000) {
   return { col, row, colLetter, id: `${colLetter}${row}` };
 }
 
-export function expandRange(rangeStr) {
+export function expandRangeWithMeta(rangeStr) {
   const parts = String(rangeStr).split(':');
-  if (parts.length !== 2) return [];
+  if (parts.length !== 2) return { refs: [], rows: 0, cols: 0 };
   const a = parseCellRef(parts[0]);
   const b = parseCellRef(parts[1]);
-  if (!a || !b) return [];
+  if (!a || !b) return { refs: [], rows: 0, cols: 0 };
   const minC = Math.min(a.col, b.col);
   const maxC = Math.max(a.col, b.col);
   const minR = Math.min(a.row, b.row);
   const maxR = Math.max(a.row, b.row);
-  const out = [];
+  const refs = [];
   for (let r = minR; r <= maxR; r++) {
     for (let c = minC; c <= maxC; c++) {
-      out.push(`${colIndexToLetter(c)}${r}`);
+      refs.push(`${colIndexToLetter(c)}${r}`);
     }
   }
-  return out;
+  return {
+    refs,
+    rows: maxR - minR + 1,
+    cols: maxC - minC + 1
+  };
+}
+
+export function expandRange(rangeStr) {
+  return expandRangeWithMeta(rangeStr).refs;
 }
 
 export function normalizeName(str) {
@@ -93,11 +104,21 @@ export function formatPtBrNumber(num, { currency = false, decimals = null } = {}
   return currency ? `R$ ${formatted}` : formatted;
 }
 
+function findSheetByName(rawSheetName, fallbackSheet, workbook) {
+  const wb = workbook || fallbackSheet?._workbook || null;
+  const cleaned = String(rawSheetName ?? '').trim().replace(/^'(.*)'$/, '$1');
+  const norm = normalizeName(cleaned);
+  if (fallbackSheet && normalizeName(fallbackSheet.name) === norm) return fallbackSheet;
+  if (!wb || !Array.isArray(wb.sheets)) return null;
+  return wb.sheets.find((s) => normalizeName(s.name) === norm) || null;
+}
+
 /**
  * Avalia o valor exibível de uma célula (calculando fórmulas com proteção circular).
+ * Aceita workbook opcional para suportar referências entre abas (ex.: Produtos!$A$2:$D$9).
  * Retorna { ok, value, isFormula, error }
  */
-export function evaluateCell(cellId, sheet, visited = new Set()) {
+export function evaluateCell(cellId, sheet, visited = new Set(), workbook = null) {
   let raw = sheet?.cells?.[cellId];
   if (raw === undefined && typeof sheet?._getCellRaw === 'function') {
     raw = sheet._getCellRaw(cellId);
@@ -109,17 +130,17 @@ export function evaluateCell(cellId, sheet, visited = new Set()) {
   if (!str.trim().startsWith('=')) {
     return { ok: true, value: raw, isFormula: false };
   }
-  if (visited.has(cellId)) {
+  const visitKey = `${sheet?.id || sheet?.name || 's'}!${cellId}`;
+  if (visited.has(visitKey) || visited.has(cellId)) {
     return { ok: false, value: '#REF!', error: '#REF!', isFormula: true };
   }
   const nextVisited = new Set(visited);
-  nextVisited.add(cellId);
-  const res = evaluateFormula(str, sheet, nextVisited);
+  nextVisited.add(visitKey);
+  const res = evaluateFormula(str, sheet, nextVisited, workbook || sheet?._workbook || null);
   return { ...res, isFormula: true };
 }
 
-/** Resolve uma referência estruturada de tabela (ex.: ResumoCidades, ResumoCidades[Jan], ResumoCidades[Jan]:ResumoCidades[Dez]) em lista de cellIds */
-export function resolveTableReference(refStr, sheet) {
+function resolveTableReferenceWithMeta(refStr, sheet) {
   const tables = sheet?.tables;
   if (!Array.isArray(tables) || tables.length === 0) return null;
 
@@ -162,13 +183,13 @@ export function resolveTableReference(refStr, sheet) {
   };
 
   const collectRect = (minC, maxC, minR, maxR) => {
-    const out = [];
+    const refs = [];
     for (let r = minR; r <= maxR; r++) {
       for (let c = minC; c <= maxC; c++) {
-        out.push(`${colIndexToLetter(c)}${r}`);
+        refs.push(`${colIndexToLetter(c)}${r}`);
       }
     }
-    return out;
+    return { refs, rows: maxR - minR + 1, cols: maxC - minC + 1 };
   };
 
   if (dualCol) {
@@ -226,25 +247,74 @@ export function resolveTableReference(refStr, sheet) {
   return null;
 }
 
-/** Desloca referências relativas de uma fórmula para AutoFill (respeitando cifrão $) */
+/** Resolve uma referência estruturada de tabela em lista de cellIds */
+export function resolveTableReference(refStr, sheet) {
+  const res = resolveTableReferenceWithMeta(refStr, sheet);
+  return res ? res.refs : null;
+}
+
+/**
+ * Alterna a referência de célula no final do buffer (comportamento da tecla F4 do Excel):
+ * G1 → $G$1 → G$1 → $G1 → G1
+ */
+export function toggleLastCellRefAbsolute(formulaStr) {
+  const str = String(formulaStr ?? '');
+  if (!str.trim().startsWith('=')) return str;
+  const m = /(\$?)([A-Z]{1,2})(\$?)(\d+)$/i.exec(str);
+  if (!m) return str;
+  const startIdx = m.index;
+  const prev = startIdx > 0 ? str[startIdx - 1] : '';
+  if (/[A-Za-z0-9_.]/.test(prev)) return str;
+  const parsed = parseCellRef(`${m[2]}${m[4]}`);
+  if (!parsed) return str;
+
+  const colAbs = Boolean(m[1]);
+  const rowAbs = Boolean(m[3]);
+  let nextColAbs = false;
+  let nextRowAbs = false;
+  if (!colAbs && !rowAbs) {
+    nextColAbs = true;
+    nextRowAbs = true;
+  } else if (colAbs && rowAbs) {
+    nextColAbs = false;
+    nextRowAbs = true;
+  } else if (!colAbs && rowAbs) {
+    nextColAbs = true;
+    nextRowAbs = false;
+  } else {
+    nextColAbs = false;
+    nextRowAbs = false;
+  }
+
+  const nextToken = `${nextColAbs ? '$' : ''}${m[2].toUpperCase()}${nextRowAbs ? '$' : ''}${m[4]}`;
+  return str.slice(0, startIdx) + nextToken;
+}
+
+/** Desloca referências relativas de uma fórmula para AutoFill (respeitando cifrão $ e prefixo de aba!) */
 export function shiftFormula(rawFormula, dCol = 0, dRow = 0) {
   const str = String(rawFormula ?? '');
   if (!str.trim().startsWith('=')) return str;
-  // Evita alterar strings entre aspas
   let out = '';
   let i = 0;
   let inQuotes = false;
+  let inSheetQuotes = false;
   while (i < str.length) {
     const ch = str[i];
-    if (ch === '"') {
+    if (ch === '"' && !inSheetQuotes) {
       inQuotes = !inQuotes;
       out += ch;
       i++;
       continue;
     }
-    if (!inQuotes && /[A-Za-z$]/.test(ch)) {
+    if (ch === "'" && !inQuotes) {
+      inSheetQuotes = !inSheetQuotes;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (!inQuotes && !inSheetQuotes && /[A-Za-z$]/.test(ch)) {
       const rest = str.slice(i);
-      const m = /^(\$?)([A-Z]{1,2})(\$?)(\d+)(?![A-Za-z0-9_(.\[])/i.exec(rest);
+      const m = /^(\$?)([A-Z]{1,2})(\$?)(\d+)(?![A-Za-z0-9_(.\[!])/i.exec(rest);
       if (m) {
         const prev = i > 0 ? str[i - 1] : '';
         if (!/[A-Za-z0-9_.]/.test(prev)) {
@@ -266,9 +336,9 @@ export function shiftFormula(rawFormula, dCol = 0, dRow = 0) {
 }
 
 /**
- * Avalia uma string de fórmula PT-BR (ex.: "=SOMA(C2:C12)", "=SOMA(ResumoCidades)", "=SE(C2>1000;\"Alto\";\"Normal\")")
+ * Avalia uma string de fórmula PT-BR (ex.: "=PROCV(A2;Produtos!$A$2:$D$9;2;FALSO)", "=SOMASE(B2:B13;E2;C2:C13)")
  */
-export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
+export function evaluateFormula(rawFormula, sheet, visited = new Set(), workbook = null) {
   const trimmed = String(rawFormula ?? '').trim();
   if (!trimmed.startsWith('=')) {
     return { ok: true, value: trimmed };
@@ -276,24 +346,30 @@ export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
   const expr = trimmed.slice(1).trim();
   if (!expr) return { ok: false, value: '#VALOR!', error: '#VALOR!' };
 
+  const wb = workbook || sheet?._workbook || null;
+
   try {
     const tokens = tokenize(expr);
     let pos = 0;
     const peek = () => tokens[pos];
     const consume = () => tokens[pos++];
 
-    const resolveRef = (refId) => {
-      const ev = evaluateCell(refId, sheet, visited);
+    const resolveRef = (refId, targetSheet = sheet) => {
+      if (!targetSheet) throw new Error('#REF!');
+      const ev = evaluateCell(refId, targetSheet, visited, wb);
       if (!ev.ok) throw new Error(ev.error || '#REF!');
       if (ev.value === '') return 0;
+      if (typeof ev.value === 'boolean') return ev.value;
       const n = parsePtBrNumber(ev.value);
       return Number.isNaN(n) ? String(ev.value) : n;
     };
 
-    const resolveRangeRef = (refId) => {
-      const ev = evaluateCell(refId, sheet, visited);
+    const resolveRangeRef = (refId, targetSheet = sheet) => {
+      if (!targetSheet) throw new Error('#REF!');
+      const ev = evaluateCell(refId, targetSheet, visited, wb);
       if (!ev.ok) throw new Error(ev.error || '#REF!');
       if (ev.value === '') return '';
+      if (typeof ev.value === 'boolean') return ev.value;
       const n = parsePtBrNumber(ev.value);
       return Number.isNaN(n) ? String(ev.value) : n;
     };
@@ -303,12 +379,29 @@ export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
       while (peek() && peek().type === 'COMP') {
         const op = consume().value;
         const right = parseConcat();
-        if (op === '=') left = left == right;
-        else if (op === '<>') left = left != right;
-        else if (op === '>') left = Number(left) > Number(right);
-        else if (op === '<') left = Number(left) < Number(right);
-        else if (op === '>=') left = Number(left) >= Number(right);
-        else if (op === '<=') left = Number(left) <= Number(right);
+        if (op === '=' || op === '<>') {
+          let eq = false;
+          if (typeof left === 'boolean' && typeof right === 'boolean') {
+            eq = left === right;
+          } else {
+            const nL = typeof left === 'number' ? left : parsePtBrNumber(left);
+            const nR = typeof right === 'number' ? right : parsePtBrNumber(right);
+            if (!Number.isNaN(nL) && !Number.isNaN(nR) && left !== '' && right !== '') {
+              eq = Math.abs(nL - nR) < 1e-9;
+            } else {
+              eq = normalizeName(left) === normalizeName(right);
+            }
+          }
+          left = op === '=' ? eq : !eq;
+        } else if (op === '>') {
+          left = Number(left) > Number(right);
+        } else if (op === '<') {
+          left = Number(left) < Number(right);
+        } else if (op === '>=') {
+          left = Number(left) >= Number(right);
+        } else if (op === '<=') {
+          left = Number(left) <= Number(right);
+        }
       }
       return left;
     };
@@ -328,7 +421,10 @@ export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
       while (peek() && peek().type === 'OP' && (peek().value === '+' || peek().value === '-')) {
         const op = consume().value;
         const right = parseMulDiv();
-        left = op === '+' ? Number(left) + Number(right) : Number(left) - Number(right);
+        const nL = Number(left);
+        const nR = Number(right);
+        if (Number.isNaN(nL) || Number.isNaN(nR)) throw new Error('#VALOR!');
+        left = op === '+' ? nL + nR : nL - nR;
       }
       return left;
     };
@@ -338,11 +434,14 @@ export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
       while (peek() && peek().type === 'OP' && (peek().value === '*' || peek().value === '/')) {
         const op = consume().value;
         const right = parsePow();
+        const nL = Number(left);
+        const nR = Number(right);
+        if (Number.isNaN(nL) || Number.isNaN(nR)) throw new Error('#VALOR!');
         if (op === '/') {
-          if (Number(right) === 0) throw new Error('#DIV/0!');
-          left = Number(left) / Number(right);
+          if (nR === 0) throw new Error('#DIV/0!');
+          left = nL / nR;
         } else {
-          left = Number(left) * Number(right);
+          left = nL * nR;
         }
       }
       return left;
@@ -380,7 +479,7 @@ export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
       const tok = peek();
       if (!tok) throw new Error('#VALOR!');
 
-      if (tok.type === 'NUMBER' || tok.type === 'STRING') {
+      if (tok.type === 'NUMBER' || tok.type === 'STRING' || tok.type === 'BOOL') {
         consume();
         return tok.value;
       }
@@ -400,15 +499,48 @@ export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
         const args = [];
         if (peek() && peek().type !== 'RPAREN') {
           while (true) {
-            if (peek() && peek().type === 'RANGE') {
+            if (peek() && peek().type === 'SHEET_RANGE') {
+              const srTok = consume();
+              const targetSheet = findSheetByName(srTok.sheetName, sheet, wb);
+              if (!targetSheet) throw new Error('#REF!');
+              const meta = expandRangeWithMeta(srTok.range);
+              args.push({
+                isRange: true,
+                values: meta.refs.map((id) => resolveRangeRef(id, targetSheet)),
+                rows: meta.rows,
+                cols: meta.cols
+              });
+            } else if (peek() && peek().type === 'RANGE') {
               const rangeTok = consume();
-              const refs = expandRange(rangeTok.value);
-              args.push({ isRange: true, values: refs.map(resolveRangeRef) });
+              const meta = expandRangeWithMeta(rangeTok.value);
+              args.push({
+                isRange: true,
+                values: meta.refs.map((id) => resolveRangeRef(id, sheet)),
+                rows: meta.rows,
+                cols: meta.cols
+              });
             } else if (peek() && peek().type === 'TABLE_REF') {
               const tblTok = consume();
-              const refs = resolveTableReference(tblTok.value, sheet);
-              if (!refs) throw new Error('#NOME?');
-              args.push({ isRange: true, values: refs.map(resolveRangeRef) });
+              let targetSheet = sheet;
+              let meta = resolveTableReferenceWithMeta(tblTok.value, sheet);
+              // Também busca tabela nomeada em outras abas do workbook!
+              if (!meta && wb && Array.isArray(wb.sheets)) {
+                for (const sh of wb.sheets) {
+                  const found = resolveTableReferenceWithMeta(tblTok.value, sh);
+                  if (found) {
+                    meta = found;
+                    targetSheet = sh;
+                    break;
+                  }
+                }
+              }
+              if (!meta) throw new Error('#NOME?');
+              args.push({
+                isRange: true,
+                values: meta.refs.map((id) => resolveRangeRef(id, targetSheet)),
+                rows: meta.rows,
+                cols: meta.cols
+              });
             } else {
               args.push({ isRange: false, value: parseComparison() });
             }
@@ -424,16 +556,23 @@ export function evaluateFormula(rawFormula, sheet, visited = new Set()) {
         return runPtBrFunction(fnName, args);
       }
 
+      if (tok.type === 'SHEET_CELL') {
+        consume();
+        const targetSheet = findSheetByName(tok.sheetName, sheet, wb);
+        if (!targetSheet) throw new Error('#REF!');
+        return resolveRef(tok.cell, targetSheet);
+      }
+
       if (tok.type === 'CELL') {
         consume();
-        return resolveRef(tok.value);
+        return resolveRef(tok.value, sheet);
       }
 
       if (tok.type === 'TABLE_REF') {
         consume();
-        const refs = resolveTableReference(tok.value, sheet);
-        if (!refs || !refs.length) throw new Error('#NOME?');
-        return resolveRef(refs[0]);
+        const meta = resolveTableReferenceWithMeta(tok.value, sheet);
+        if (!meta || !meta.refs.length) throw new Error('#NOME?');
+        return resolveRef(meta.refs[0], sheet);
       }
 
       throw new Error('#NOME?');
@@ -519,27 +658,67 @@ function tokenize(expr) {
       continue;
     }
 
-    if (/[A-Za-zÀ-ÿ_$]/.test(ch)) {
+    if (/[A-Za-zÀ-ÿ_$']/.test(ch)) {
       const rest = expr.slice(i);
+
+      // 1. Intervalo em outra aba (ex.: Produtos!$A$2:$D$9 ou 'Minha Aba'!A2:C10)
+      const sheetRangeMatch = /^('[^']+'|[A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_.]*)!(\$?[A-Z]+\$?\d+)\s*:\s*(\$?[A-Z]+\$?\d+)/i.exec(rest);
+      if (sheetRangeMatch && parseCellRef(sheetRangeMatch[2]) && parseCellRef(sheetRangeMatch[3])) {
+        tokens.push({
+          type: 'SHEET_RANGE',
+          sheetName: sheetRangeMatch[1],
+          range: `${sheetRangeMatch[2]}:${sheetRangeMatch[3]}`.replace(/\s+/g, '').toUpperCase()
+        });
+        i += sheetRangeMatch[0].length;
+        continue;
+      }
+
+      // 2. Célula em outra aba (ex.: Produtos!$B$2)
+      const sheetCellMatch = /^('[^']+'|[A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_.]*)!(\$?[A-Z]+\$?\d+)(?![A-Za-zÀ-ÿ0-9_.\[])/i.exec(rest);
+      if (sheetCellMatch && parseCellRef(sheetCellMatch[2])) {
+        tokens.push({
+          type: 'SHEET_CELL',
+          sheetName: sheetCellMatch[1],
+          cell: sheetCellMatch[2].replace(/\$/g, '').toUpperCase()
+        });
+        i += sheetCellMatch[0].length;
+        continue;
+      }
+
+      // 3. Intervalo local (ex.: $A$2:$D$9)
       const rangeMatch = /^(\$?[A-Z]+\$?\d+)\s*:\s*(\$?[A-Z]+\$?\d+)/i.exec(rest);
       if (rangeMatch && parseCellRef(rangeMatch[1]) && parseCellRef(rangeMatch[2])) {
         tokens.push({ type: 'RANGE', value: rangeMatch[0].replace(/\s+/g, '').toUpperCase() });
         i += rangeMatch[0].length;
         continue;
       }
+
+      // 4. Chamada de função (ex.: PROCV(, SOMASE(, CONT.VALORES()
       const fnMatch = /^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9.]*)\s*(?=\()/i.exec(rest);
       if (fnMatch) {
         tokens.push({ type: 'FUNC', value: fnMatch[1] });
         i += fnMatch[1].length;
         continue;
       }
+
+      // 5. Literais booleanos PT-BR / EN (VERDADEIRO, FALSO, TRUE, FALSE)
+      const boolMatch = /^(VERDADEIRO|FALSO|TRUE|FALSE)(?![A-Za-zÀ-ÿ0-9_.\[(])/i.exec(rest);
+      if (boolMatch) {
+        const up = boolMatch[1].toUpperCase();
+        tokens.push({ type: 'BOOL', value: up === 'VERDADEIRO' || up === 'TRUE' });
+        i += boolMatch[1].length;
+        continue;
+      }
+
+      // 6. Célula local (ex.: $G$1, C2)
       const cellMatch = /^(\$?[A-Z]+\$?\d+)(?![A-Za-zÀ-ÿ0-9_.\[])/i.exec(rest);
       if (cellMatch && parseCellRef(cellMatch[1])) {
         tokens.push({ type: 'CELL', value: cellMatch[1].replace(/\$/g, '').toUpperCase() });
         i += cellMatch[1].length;
         continue;
       }
-      // Referência estruturada de tabela (ex.: ResumoCidades, ResumoCidades[Jan], ResumoCidades[Jan]:ResumoCidades[Dez], ResumoCidades[[Jan]:[Dez]])
+
+      // 7. Referência estruturada de tabela (ex.: ResumoCidades, ResumoCidades[Jan]:ResumoCidades[Dez])
       const tblMatch = /^([A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_.]*(?:\[\s*(?:\[[^\]]+\]\s*:\s*\[[^\]]+\]|[^\]]+)\s*\](?:\s*:\s*[A-Za-zÀ-ÿ_][A-Za-zÀ-ÿ0-9_.]*\[\s*[^\]]+\s*\])?)?)/.exec(rest);
       if (tblMatch) {
         tokens.push({ type: 'TABLE_REF', value: tblMatch[1] });
@@ -560,7 +739,7 @@ function collectNumbers(args) {
   for (const arg of args) {
     const items = arg.isRange ? arg.values : [arg.value];
     for (const v of items) {
-      if (v === '' || v === null || v === undefined) continue;
+      if (v === '' || v === null || v === undefined || typeof v === 'boolean') continue;
       const n = typeof v === 'number' ? v : parsePtBrNumber(v);
       if (!Number.isNaN(n)) nums.push(n);
     }
@@ -568,51 +747,264 @@ function collectNumbers(args) {
   return nums;
 }
 
+function matchesCriteria(val, rawCrit) {
+  if (typeof rawCrit === 'number') {
+    const nVal = typeof val === 'number' ? val : parsePtBrNumber(val);
+    return !Number.isNaN(nVal) && Math.abs(nVal - rawCrit) < 1e-6;
+  }
+  const crit = String(rawCrit ?? '').trim();
+  const opMatch = /^(>=|<=|<>|>|<|=)\s*(.*)$/.exec(crit);
+  if (opMatch) {
+    const [, op, rhsRaw] = opMatch;
+    const lhs = typeof val === 'number' ? val : parsePtBrNumber(val);
+    const rhs = parsePtBrNumber(rhsRaw);
+    if (!Number.isNaN(lhs) && !Number.isNaN(rhs) && val !== '') {
+      if (op === '>') return lhs > rhs;
+      if (op === '<') return lhs < rhs;
+      if (op === '>=') return lhs >= rhs;
+      if (op === '<=') return lhs <= rhs;
+      if (op === '<>') return Math.abs(lhs - rhs) >= 1e-6;
+      return Math.abs(lhs - rhs) < 1e-6;
+    }
+    if (op === '=') return normalizeName(val) === normalizeName(rhsRaw);
+    if (op === '<>') return normalizeName(val) !== normalizeName(rhsRaw);
+    return false;
+  }
+
+  // Suporte a wildcard * (ex.: "*Tech*")
+  if (crit.includes('*')) {
+    const pattern = '^' + normalizeName(crit).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$';
+    return new RegExp(pattern).test(normalizeName(val));
+  }
+
+  // Tenta comparação numérica se ambos forem números
+  const nCrit = parsePtBrNumber(crit);
+  const nVal = typeof val === 'number' ? val : parsePtBrNumber(val);
+  if (!Number.isNaN(nCrit) && !Number.isNaN(nVal) && val !== '') {
+    return Math.abs(nVal - nCrit) < 1e-6;
+  }
+  return normalizeName(val) === normalizeName(crit);
+}
+
+function toExcelBool(val) {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val !== 0;
+  const n = normalizeName(val);
+  if (n === 'VERDADEIRO' || n === 'TRUE') return true;
+  if (n === 'FALSO' || n === 'FALSE' || n === '') return false;
+  return Boolean(val);
+}
+
 function runPtBrFunction(fnName, args) {
   switch (fnName) {
     case 'SOMA':
       return collectNumbers(args).reduce((a, b) => a + b, 0);
+
     case 'MEDIA': {
       const nums = collectNumbers(args);
       if (!nums.length) throw new Error('#DIV/0!');
       return nums.reduce((a, b) => a + b, 0) / nums.length;
     }
+
     case 'MAXIMO': {
       const nums = collectNumbers(args);
       return nums.length ? Math.max(...nums) : 0;
     }
+
     case 'MINIMO': {
       const nums = collectNumbers(args);
       return nums.length ? Math.min(...nums) : 0;
     }
+
     case 'CONT.NUM':
       return collectNumbers(args).length;
+
+    case 'CONT.VALORES': {
+      let count = 0;
+      for (const arg of args) {
+        const items = arg.isRange ? arg.values : [arg.value];
+        for (const v of items) {
+          if (v !== '' && v !== null && v !== undefined) count++;
+        }
+      }
+      return count;
+    }
+
     case 'SE': {
       if (args.length < 2) throw new Error('#VALOR!');
-      const cond = Boolean(args[0].value);
+      const cond = toExcelBool(args[0].value);
       return cond ? args[1].value : (args[2] ? args[2].value : false);
     }
+
+    case 'E':
+    case 'AND': {
+      const vals = [];
+      for (const arg of args) {
+        const items = arg.isRange ? arg.values : [arg.value];
+        for (const v of items) {
+          if (v === '' || v === null || v === undefined) continue;
+          vals.push(toExcelBool(v));
+        }
+      }
+      if (!vals.length) throw new Error('#VALOR!');
+      return vals.every(Boolean);
+    }
+
+    case 'OU':
+    case 'OR': {
+      const vals = [];
+      for (const arg of args) {
+        const items = arg.isRange ? arg.values : [arg.value];
+        for (const v of items) {
+          if (v === '' || v === null || v === undefined) continue;
+          vals.push(toExcelBool(v));
+        }
+      }
+      if (!vals.length) throw new Error('#VALOR!');
+      return vals.some(Boolean);
+    }
+
     case 'CONT.SE': {
       if (args.length < 2 || !args[0].isRange) throw new Error('#VALOR!');
-      const crit = String(args[1].value ?? '').trim();
-      // Suporta critérios simples (ex.: "Nordeste", ">1000", "<=50")
-      const opMatch = /^(>=|<=|<>|>|<|=)\s*(.+)$/.exec(crit);
-      return args[0].values.filter((v) => {
-        if (opMatch) {
-          const [, op, rhsRaw] = opMatch;
-          const lhs = parsePtBrNumber(v);
-          const rhs = parsePtBrNumber(rhsRaw);
-          if (Number.isNaN(lhs) || Number.isNaN(rhs)) return false;
-          if (op === '>') return lhs > rhs;
-          if (op === '<') return lhs < rhs;
-          if (op === '>=') return lhs >= rhs;
-          if (op === '<=') return lhs <= rhs;
-          if (op === '<>') return lhs !== rhs;
-          return lhs === rhs;
-        }
-        return normalizeName(v) === normalizeName(crit);
-      }).length;
+      return args[0].values.filter((v) => matchesCriteria(v, args[1].value)).length;
     }
+
+    case 'SOMASE': {
+      if (args.length < 2 || !args[0].isRange) throw new Error('#VALOR!');
+      const critVals = args[0].values;
+      const sumVals = args[2] && args[2].isRange ? args[2].values : critVals;
+      let total = 0;
+      for (let i = 0; i < critVals.length; i++) {
+        if (matchesCriteria(critVals[i], args[1].value)) {
+          const raw = sumVals[i];
+          if (raw === '' || raw === null || raw === undefined) continue;
+          const n = typeof raw === 'number' ? raw : parsePtBrNumber(raw);
+          if (!Number.isNaN(n)) total += n;
+        }
+      }
+      return total;
+    }
+
+    case 'MEDIASE': {
+      if (args.length < 2 || !args[0].isRange) throw new Error('#VALOR!');
+      const critVals = args[0].values;
+      const avgVals = args[2] && args[2].isRange ? args[2].values : critVals;
+      let total = 0;
+      let count = 0;
+      for (let i = 0; i < critVals.length; i++) {
+        if (matchesCriteria(critVals[i], args[1].value)) {
+          const raw = avgVals[i];
+          if (raw === '' || raw === null || raw === undefined) continue;
+          const n = typeof raw === 'number' ? raw : parsePtBrNumber(raw);
+          if (!Number.isNaN(n)) {
+            total += n;
+            count++;
+          }
+        }
+      }
+      if (!count) throw new Error('#DIV/0!');
+      return total / count;
+    }
+
+    case 'PROCV':
+    case 'VLOOKUP': {
+      if (args.length < 3 || !args[1]?.isRange) throw new Error('#VALOR!');
+      const lookupVal = args[0].value;
+      const matrix = args[1];
+      const colIdx = Math.trunc(Number(args[2].value));
+      const approx = args.length >= 4 ? toExcelBool(args[3].value) : true;
+
+      if (Number.isNaN(colIdx) || colIdx < 1) throw new Error('#VALOR!');
+      const cols = matrix.cols || 1;
+      const rows = matrix.rows || Math.floor(matrix.values.length / cols);
+      if (colIdx > cols) throw new Error('#REF!');
+
+      const lookupNum = typeof lookupVal === 'number' ? lookupVal : parsePtBrNumber(lookupVal);
+      const lookupIsNum = !Number.isNaN(lookupNum) && lookupVal !== '' && typeof lookupVal !== 'boolean';
+      const lookupNorm = normalizeName(lookupVal);
+
+      if (!approx) {
+        for (let r = 0; r < rows; r++) {
+          const key = matrix.values[r * cols];
+          let match = false;
+          if (lookupIsNum) {
+            const kNum = typeof key === 'number' ? key : parsePtBrNumber(key);
+            if (!Number.isNaN(kNum) && key !== '') {
+              match = Math.abs(kNum - lookupNum) < 1e-6;
+            }
+          } else {
+            match = normalizeName(key) === lookupNorm;
+          }
+          if (match) {
+            const found = matrix.values[r * cols + (colIdx - 1)];
+            return found === undefined ? '' : found;
+          }
+        }
+        throw new Error('#N/D');
+      }
+
+      // Correspondência aproximada (VERDADEIRO / 1)
+      let bestRow = -1;
+      for (let r = 0; r < rows; r++) {
+        const key = matrix.values[r * cols];
+        if (lookupIsNum) {
+          const kNum = typeof key === 'number' ? key : parsePtBrNumber(key);
+          if (!Number.isNaN(kNum) && kNum <= lookupNum + 1e-9) {
+            bestRow = r;
+          }
+        } else if (normalizeName(key) <= lookupNorm) {
+          bestRow = r;
+        }
+      }
+      if (bestRow < 0) throw new Error('#N/D');
+      const found = matrix.values[bestRow * cols + (colIdx - 1)];
+      return found === undefined ? '' : found;
+    }
+
+    case 'MAIOR': {
+      if (args.length < 2) throw new Error('#VALOR!');
+      const nums = collectNumbers([args[0]]).sort((a, b) => b - a);
+      const k = Math.trunc(Number(args[1].value));
+      if (Number.isNaN(k) || k < 1 || k > nums.length) throw new Error('#NÚM!');
+      return nums[k - 1];
+    }
+
+    case 'MENOR': {
+      if (args.length < 2) throw new Error('#VALOR!');
+      const nums = collectNumbers([args[0]]).sort((a, b) => a - b);
+      const k = Math.trunc(Number(args[1].value));
+      if (Number.isNaN(k) || k < 1 || k > nums.length) throw new Error('#NÚM!');
+      return nums[k - 1];
+    }
+
+    case 'ARRED': {
+      if (args.length < 2) throw new Error('#VALOR!');
+      const num = typeof args[0].value === 'number' ? args[0].value : parsePtBrNumber(args[0].value);
+      const digits = Math.trunc(Number(args[1].value));
+      if (Number.isNaN(num) || Number.isNaN(digits)) throw new Error('#VALOR!');
+      const factor = Math.pow(10, digits);
+      return Math.round(num * factor) / factor;
+    }
+
+    case 'CONCATENAR': {
+      let out = '';
+      for (const arg of args) {
+        const items = arg.isRange ? arg.values : [arg.value];
+        for (const v of items) {
+          if (v !== null && v !== undefined) out += String(v);
+        }
+      }
+      return out;
+    }
+
+    case 'HOJE': {
+      const now = new Date();
+      const dd = String(now.getDate()).padStart(2, '0');
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const yyyy = now.getFullYear();
+      return `${dd}/${mm}/${yyyy}`;
+    }
+
     default:
       throw new Error('#NOME?');
   }

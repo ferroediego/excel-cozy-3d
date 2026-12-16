@@ -130,6 +130,7 @@
         <button type="button" id="btn-pc-challenges" class="top-tool-btn" title="Bloquinho de Desafios">📋</button>
         <button type="button" id="btn-toggle-trackpad" class="top-tool-btn" title="Modo Trackpad Virtual" aria-pressed="false">🖱️</button>
         <button type="button" id="btn-toggle-keyboard" class="top-tool-btn" title="Abrir/Fechar Mini-Teclado PC" aria-pressed="false">⌨️</button>
+        <button type="button" id="btn-minimize-deskos" class="deskos-min-btn" title="Minimizar Excel e voltar para o DeskOS">▬ DeskOS</button>
         <button type="button" id="btn-stand-up" class="stand-up-btn" title="Levantar do PC e voltar ao quarto 3D">Levantar do PC</button>
       </div>
     </header>
@@ -407,6 +408,75 @@
       </div>
     </div>
 
+    <!-- V5 MODAL: FORMATAÇÃO CONDICIONAL (ZERO TECLADO NATIVO) -->
+    <div id="cond-format-modal" class="v4-modal hidden" role="dialog" aria-modal="true" aria-label="Formatação Condicional">
+      <div class="v4-modal-card v5-cf-card">
+        <div class="v4-modal-head">
+          <span>🎨 Formatação Condicional</span>
+          <button type="button" id="btn-cf-close" class="dialog-x-btn" aria-label="Fechar">×</button>
+        </div>
+        <div class="v4-modal-body">
+          <div class="v5-cf-grid">
+            <label class="v4-field-row">
+              <span>Intervalo:</span>
+              <strong id="cf-range-badge" class="v5-range-badge">E2:E8</strong>
+            </label>
+            <label class="v4-field-row">
+              <span>Regra:</span>
+              <select id="cf-rule-type" class="v4-select">
+                <option value="contains">Texto que Contém...</option>
+                <option value="gt">É Maior do que...</option>
+                <option value="lt">É Menor do que...</option>
+                <option value="color-scale">Escala de Cor (Vermelho → Verde)</option>
+              </select>
+            </label>
+            <div id="cf-value-row" class="v4-field-row">
+              <span>Valor / Texto:</span>
+              <div id="cf-value-field" class="dialog-readonly-field v5-inline-field" role="textbox" aria-readonly="true" tabindex="0">
+                <span id="cf-value-text"></span><span class="fb-cursor"></span>
+              </div>
+            </div>
+            <label id="cf-preset-row" class="v4-field-row">
+              <span>Estilo Visual:</span>
+              <select id="cf-preset-select" class="v4-select">
+                <option value="green">Verde com Texto Verde Escuro</option>
+                <option value="red">Vermelho Claro com Texto Vermelho Escuro</option>
+                <option value="yellow">Amarelo com Texto Amarelo Escuro</option>
+              </select>
+            </label>
+          </div>
+          <div id="cf-existing-rules" class="v5-cf-rules-list"></div>
+        </div>
+        <div class="v4-modal-foot">
+          <button type="button" id="btn-cf-clear" class="excel-secondary-btn">Limpar Regras</button>
+          <button type="button" id="btn-cf-cancel" class="excel-secondary-btn">Fechar</button>
+          <button type="button" id="btn-cf-apply" class="excel-primary-btn">Aplicar Regra</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- V5 MODAL: VALIDAÇÃO DE DADOS — LISTA SUSPENSA (ZERO TECLADO NATIVO) -->
+    <div id="validation-modal" class="v4-modal hidden" role="dialog" aria-modal="true" aria-label="Validação de Dados">
+      <div class="v4-modal-card">
+        <div class="v4-modal-head">
+          <span>✓ Validação de Dados (Lista Suspensa)</span>
+          <button type="button" id="btn-dv-close" class="dialog-x-btn" aria-label="Fechar">×</button>
+        </div>
+        <div class="v4-modal-body">
+          <p class="v4-modal-desc">Digite os itens da lista suspensa separados por ponto e vírgula (<code>;</code>) para as células selecionadas (<strong id="dv-range-badge">A1</strong>):</p>
+          <div id="dv-list-field" class="dialog-readonly-field" role="textbox" aria-readonly="true" tabindex="0">
+            <span id="dv-list-value"></span><span class="fb-cursor"></span>
+          </div>
+          <p class="dialog-hint">Exemplo: <code>Concluída;Pendente;Cancelada</code></p>
+        </div>
+        <div class="v4-modal-foot">
+          <button type="button" id="btn-dv-remove" class="excel-secondary-btn">Remover</button>
+          <button type="button" id="btn-dv-cancel" class="excel-secondary-btn">Cancelar</button>
+          <button type="button" id="btn-dv-ok" class="excel-primary-btn">Aplicar Lista</button>
+        </div>
+      </div>
+    </div>
+
     <!-- TOAST INTERNO DO EXCEL -->
     <div id="excel-toast" class="excel-toast hidden" role="status" aria-live="polite"></div>
 
@@ -425,9 +495,130 @@
         <button type="button" id="btn-tp-right" class="tp-btn">Clique Dir.</button>
       </div>
     </div>
+  </div>
 
-    <!-- MINI-TECLADO QWERTY DE PC RETRÁTIL (NUNCA ABRE TECLADO NATIVO) -->
-    <section id="pc-keyboard" class="pc-keyboard hidden" aria-label="Mini-Teclado de PC PT-BR"></section>
+  <!-- ======================================================================
+       CAMADA 2B: DESKOS — SISTEMA OPERACIONAL SIMULADO NO PC (WEBGL PAUSADO)
+       ====================================================================== -->
+  <div id="deskos-view" class="deskos-view hidden" aria-label="DeskOS — Área de Trabalho do PC">
+    <div class="deskos-wallpaper" aria-hidden="true">
+      <div class="deskos-orb orb-1"></div>
+      <div class="deskos-orb orb-2"></div>
+      <div class="deskos-watermark">
+        <strong>DeskOS</strong>
+        <span>Estação de Estudos Excel PT-BR</span>
+      </div>
+    </div>
+
+    <!-- Lembrete compacto do desafio ativo (se houver) -->
+    <button type="button" id="deskos-challenge-pill" class="deskos-challenge-pill hidden" title="Abrir Bloquinho de Desafios"></button>
+
+    <!-- Apenas 2 ícones principais na área de trabalho -->
+    <div class="deskos-icons" aria-label="Ícones da Área de Trabalho">
+      <button type="button" id="deskos-icon-excel" class="deskos-desktop-icon">
+        <span class="deskos-icon-box icon-excel">X</span>
+        <span class="deskos-icon-label">Excel</span>
+      </button>
+      <button type="button" id="deskos-icon-files" class="deskos-desktop-icon">
+        <span class="deskos-icon-box icon-files">📁</span>
+        <span class="deskos-icon-label">Meus Arquivos</span>
+      </button>
+    </div>
+
+    <!-- Janela Explorador de Arquivos ("Meus Arquivos") -->
+    <section id="deskos-explorer" class="deskos-explorer hidden" role="dialog" aria-label="Meus Arquivos">
+      <header class="deskos-win-bar">
+        <div class="deskos-win-title">📁 Meus Arquivos — <span id="deskos-path-label">Este Computador › Desafios Extras</span></div>
+        <button type="button" id="deskos-explorer-close" class="dialog-x-btn" aria-label="Fechar Meus Arquivos">×</button>
+      </header>
+      <div class="deskos-explorer-toolbar">
+        <button type="button" id="deskos-btn-open" class="excel-primary-btn" disabled>📂 Abrir</button>
+        <button type="button" id="deskos-btn-new" class="excel-secondary-btn">+ Novo .xlsx</button>
+        <button type="button" id="deskos-btn-rename" class="excel-secondary-btn" disabled>✏️ Renomear</button>
+        <button type="button" id="deskos-btn-delete" class="excel-secondary-btn deskos-danger-btn" disabled>🗑️ Excluir</button>
+      </div>
+      <div class="deskos-explorer-body">
+        <aside id="deskos-folder-list" class="deskos-sidebar" aria-label="Pastas"></aside>
+        <div id="deskos-file-list" class="deskos-file-list" aria-label="Arquivos"></div>
+      </div>
+    </section>
+
+    <!-- Modal Customizado do DeskOS (Novo arquivo / Renomear — zero teclado nativo) -->
+    <div id="deskos-prompt-modal" class="excel-dialog-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="excel-dialog-box">
+        <div class="excel-dialog-header">
+          <span id="deskos-prompt-title">Nome do Arquivo</span>
+          <button type="button" id="deskos-prompt-close" class="dialog-x-btn" aria-label="Fechar">×</button>
+        </div>
+        <div class="excel-dialog-body">
+          <label id="deskos-prompt-label" class="dialog-label">Nome:</label>
+          <div class="dialog-readonly-field" role="textbox" aria-readonly="true">
+            <span id="deskos-prompt-value"></span><span class="fb-cursor"></span>
+          </div>
+          <p class="dialog-hint">Use o mini-teclado abaixo e pressione ENTER ou OK.</p>
+        </div>
+        <div class="excel-dialog-footer">
+          <button type="button" id="deskos-prompt-cancel" class="excel-secondary-btn">Cancelar</button>
+          <button type="button" id="deskos-prompt-ok" class="excel-primary-btn">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu Iniciar (apenas Excel, Meus Arquivos e Levantar do PC) -->
+    <div id="deskos-start-menu" class="deskos-start-menu hidden" role="menu" aria-label="Menu Iniciar do DeskOS">
+      <div class="deskos-start-head">DeskOS · Menu Iniciar</div>
+      <button type="button" id="deskos-start-excel" class="deskos-start-item" role="menuitem">
+        <span class="ds-badge excel">X</span>
+        <span>Excel Desktop PT-BR</span>
+      </button>
+      <button type="button" id="deskos-start-files" class="deskos-start-item" role="menuitem">
+        <span class="ds-badge files">📁</span>
+        <span>Meus Arquivos</span>
+      </button>
+      <div class="deskos-start-sep"></div>
+      <button type="button" id="deskos-start-standup" class="deskos-start-item danger" role="menuitem">
+        <span class="ds-badge standup">🚶</span>
+        <span>Levantar do PC</span>
+      </button>
+    </div>
+
+    <!-- Toast do DeskOS -->
+    <div id="deskos-toast" class="excel-toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Barra de Tarefas Inferior -->
+    <footer class="deskos-taskbar" aria-label="Barra de Tarefas do DeskOS">
+      <div class="deskos-tb-left">
+        <button type="button" id="deskos-start-btn" class="deskos-start-btn" aria-expanded="false">🪟 Iniciar</button>
+        <button type="button" id="deskos-task-excel" class="deskos-task-app" title="Abrir Excel Desktop PT-BR">
+          <span class="tb-x-dot">X</span> Excel
+        </button>
+        <button type="button" id="deskos-task-files" class="deskos-task-app" title="Abrir Meus Arquivos">
+          📁 Arquivos
+        </button>
+      </div>
+      <div class="deskos-tb-right">
+        <button type="button" id="btn-deskos-pomodoro" class="deskos-tray-btn" title="Timer Pomodoro">🍅 <span id="deskos-pomo-time">25:00</span></button>
+        <button type="button" id="btn-deskos-audio" class="deskos-tray-btn" title="Música e Chuva">🎵</button>
+        <button type="button" id="btn-deskos-book" class="deskos-tray-btn" title="Caderno de Atalhos">📖</button>
+        <button type="button" id="btn-deskos-challenges" class="deskos-tray-btn" title="Bloquinho de Desafios">📋</button>
+        <div class="deskos-clock-box">
+          <span id="deskos-clock">00:00</span>
+          <span id="deskos-date">01/01/2026</span>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- MINI-TECLADO QWERTY DE PC RETRÁTIL COMPARTILHADO (EXCEL + DESKOS · NUNCA ABRE TECLADO NATIVO) -->
+  <section id="pc-keyboard" class="pc-keyboard hidden" aria-label="Mini-Teclado de PC PT-BR"></section>
+
+  <!-- TOAST DOURADO DE CONQUISTAS (ESTRUTURA V6 ESTANTE DE TROFÉUS) -->
+  <div id="achievement-toast" class="achievement-toast hidden" role="status" aria-live="polite">
+    <span id="ach-toast-icon" class="ach-toast-icon">🏆</span>
+    <div class="ach-toast-copy">
+      <strong id="ach-toast-title">Conquista Desbloqueada!</strong>
+      <span id="ach-toast-desc"></span>
+    </div>
   </div>
 
   <!-- ======================================================================

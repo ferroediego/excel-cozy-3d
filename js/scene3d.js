@@ -17,6 +17,7 @@ import { FirstPersonControls3D } from './controls3d.js';
 import { ShortcutsBook } from './shortcuts-book.js';
 import { ChallengesManager } from './challenges.js';
 import { ExcelDesktopApp } from './excel-app.js';
+import { DeskOSApp } from './deskos.js';
 import { InputOverlay } from './input-overlay.js';
 import { evaluateCell, formatPtBrNumber, parsePtBrNumber } from './formula-engine.js';
 
@@ -270,24 +271,40 @@ export class CozyRoomScene {
     this.buildCozyRoom();
 
     // Módulos integrados
+    this.monitorMode = 'deskos'; // 'deskos' | 'excel'
     this.audio = new CozyAudioManager();
     this.book = new ShortcutsBook(this.audio);
     this.challenges = new ChallengesManager(this.audio, {
-      onEnterPc: () => this.enterPcMode(true)
+      onEnterPc: () => this.enterPcMode(true, { target: 'excel' }),
+      onOpenDeskOS: () => this.enterPcMode(true, { target: 'deskos', openExplorer: true, folder: 'Desafios Extras' })
     });
     this.excel = new ExcelDesktopApp({
       audio: this.audio,
       challenges: this.challenges,
-      onStandUp: () => this.exitPcMode(),
-      onWorkbookChanged: (wb) => this.updateMonitorFromExcel(wb)
+      onStandUp: () => this.exitPcMode('excel'),
+      onMinimizeToDeskOS: () => this.switchPcToDeskOS(),
+      onWorkbookChanged: (wb) => this.updateMonitorFromExcel(wb, this.monitorMode)
     });
     this.challenges.attachExcel(this.excel);
+    this.deskos = new DeskOSApp({
+      excel: this.excel,
+      audio: this.audio,
+      challenges: this.challenges,
+      book: this.book,
+      onOpenExcel: () => this.switchPcToExcel(),
+      onStandUp: () => this.exitPcMode('deskos'),
+      onStateChanged: (mode) => {
+        this.monitorMode = mode;
+        this.updateMonitorFromExcel(this.excel.workbook, mode);
+      }
+    });
     this.input = new InputOverlay({
       excel: this.excel,
       audio: this.audio,
       challenges: this.challenges
     });
     this.excel.attachInputOverlay(this.input);
+    this.deskos.attachInputOverlay(this.input);
 
     this.controls = new FirstPersonControls3D({
       camera: this.camera,
@@ -298,7 +315,7 @@ export class CozyRoomScene {
 
     this.applyLightingAndWeather();
     this.applyEcoMode(this.ecoMode, false);
-    this.updateMonitorFromExcel(this.excel.workbook);
+    this.updateMonitorFromExcel(this.excel.workbook, 'deskos');
     this.redrawPomodoroClock();
     this.bindRoomHud();
     this.bindPomodoroUi();
@@ -312,6 +329,7 @@ export class CozyRoomScene {
       book: this.book,
       challenges: this.challenges,
       excel: this.excel,
+      deskos: this.deskos,
       input: this.input
     };
   }
@@ -840,11 +858,68 @@ export class CozyRoomScene {
   }
 
   /* ========================================================================
-     MONITOR 3D DINÂMICO — ESPELHA A PLANILHA REAL EDITADA NO EXCEL
+     MONITOR 3D DINÂMICO — ESPELHA O DESKOS OU A PLANILHA/GRÁFICO NO EXCEL
      ======================================================================== */
-  updateMonitorFromExcel(workbook) {
+  updateMonitorFromExcel(workbook, mode = this.monitorMode) {
     const ctx = this.monitorCtx;
     if (!ctx) return;
+
+    if (mode === 'deskos' || !workbook) {
+      // Espelha a Área de Trabalho do DeskOS ao vivo no monitor 3D!
+      const grad = ctx.createLinearGradient(0, 0, 384, 240);
+      grad.addColorStop(0, '#1e3a5f');
+      grad.addColorStop(0.55, '#2b5876');
+      grad.addColorStop(1, '#4e4376');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 384, 240);
+
+      // Sol/brilho suave no papel de parede
+      ctx.fillStyle = 'rgba(253, 230, 138, 0.22)';
+      ctx.beginPath();
+      ctx.arc(308, 72, 46, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Ícone 1: Excel
+      ctx.fillStyle = '#217346';
+      ctx.fillRect(22, 22, 34, 34);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillText('X', 33, 46);
+      ctx.font = 'bold 10px sans-serif';
+      ctx.fillText('Excel', 25, 68);
+
+      // Ícone 2: Meus Arquivos
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(22, 86, 34, 28);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(22, 82, 16, 6);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 9px sans-serif';
+      ctx.fillText('Arquivos', 19, 126);
+
+      // Logo discreto DeskOS
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText('DeskOS', 164, 120);
+      ctx.font = '10px sans-serif';
+      ctx.fillText('Ambiente de Estudos Excel PT-BR', 112, 138);
+
+      // Barra de tarefas inferior
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.fillRect(0, 212, 384, 28);
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(8, 217, 48, 18);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.fillText('Iniciar', 16, 229);
+
+      const now = new Date();
+      const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      ctx.fillText(clock, 340, 229);
+
+      this.monitorTexture.needsUpdate = true;
+      return;
+    }
 
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, 384, 240);
@@ -871,18 +946,46 @@ export class CozyRoomScene {
       ctx.font = 'bold 13px sans-serif';
       ctx.fillText('Nenhuma pasta aberta', 112, 140);
     } else if (sheet.type === 'chart') {
-      // Mini prévia de gráfico de colunas no monitor 3D!
+      // Mini prévia de gráfico (Colunas, Linhas ou Pizza) no monitor 3D!
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(0, 51, 384, 170);
       ctx.fillStyle = '#0f172a';
       ctx.font = 'bold 11px sans-serif';
-      ctx.fillText(sheet.chart?.title || 'Gráfico de Colunas (Valor × UF)', 78, 72);
-      const heights = [76, 98, 84, 62, 72, 58, 52, 66];
-      heights.forEach((h, i) => {
-        ctx.fillStyle = '#4472c4';
-        ctx.fillRect(42 + i * 38, 198 - h, 22, h);
-      });
+      ctx.fillText((sheet.chart?.title || 'Gráfico').slice(0, 40), 74, 72);
+
+      if (sheet.chart?.type === 'pie') {
+        const colors = ['#4472c4', '#ed7d31', '#10b981', '#f59e0b', '#8b5cf6'];
+        const fracs = [0.34, 0.24, 0.16, 0.14, 0.12];
+        let ang = -Math.PI / 2;
+        fracs.forEach((f, i) => {
+          ctx.beginPath();
+          ctx.moveTo(192, 144);
+          ctx.arc(192, 144, 54, ang, ang + f * Math.PI * 2);
+          ctx.closePath();
+          ctx.fillStyle = colors[i];
+          ctx.fill();
+          ang += f * Math.PI * 2;
+        });
+      } else if (sheet.chart?.type === 'line') {
+        const pts = [176, 182, 154, 168, 146, 134, 152, 126, 118, 106, 94, 84];
+        ctx.strokeStyle = '#2563eb';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        pts.forEach((y, i) => {
+          const x = 38 + i * 28;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      } else {
+        const heights = [76, 98, 84, 62, 72, 58, 52, 66];
+        heights.forEach((h, i) => {
+          ctx.fillStyle = '#4472c4';
+          ctx.fillRect(42 + i * 38, 198 - h, 22, h);
+        });
+      }
       ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(32, 198);
       ctx.lineTo(352, 198);
@@ -893,7 +996,6 @@ export class CozyRoomScene {
       const startX = 24;
       const startY = 52;
 
-      // Cabeçalho colunas A..E
       ctx.fillStyle = '#eef2f6';
       ctx.fillRect(0, startY, 384, 18);
       ctx.fillStyle = '#475569';
@@ -902,7 +1004,6 @@ export class CozyRoomScene {
         ctx.fillText(String.fromCharCode(65 + c), startX + c * colW + 30, startY + 13);
       }
 
-      // Linhas 1..6 reais da planilha (suporta abas normais e Fixa8 virtualizada!)
       for (let r = 1; r <= 6; r++) {
         const y = startY + 18 + (r - 1) * rowH;
         ctx.fillStyle = '#eef2f6';
@@ -925,7 +1026,7 @@ export class CozyRoomScene {
           ctx.lineWidth = 1;
           ctx.strokeRect(x, y, colW, rowH);
 
-          const ev = evaluateCell(cellId, sheet);
+          const ev = evaluateCell(cellId, sheet, new Set(), workbook);
           let text = ev.ok ? String(ev.value ?? '') : ev.error;
           if (ev.ok && (style.currency || (sheet.datasetId && c === 2 && r > 1)) && text !== '') {
             const n = parsePtBrNumber(text);
@@ -1065,9 +1166,10 @@ export class CozyRoomScene {
       this.pomoTexture.needsUpdate = true;
     }
 
-    // Atualiza HUD do Quarto 3D, Barra do Excel e Popover
+    // Atualiza HUD do Quarto 3D, Barra do Excel, DeskOS e Popover
     const roomEl = document.getElementById('room-pomo-time');
     const pcEl = document.getElementById('pc-pomo-time');
+    const deskosEl = document.getElementById('deskos-pomo-time');
     const pcBtn = document.getElementById('btn-pc-pomodoro');
     const bigEl = document.getElementById('pomo-big-time');
     const badgeEl = document.getElementById('pomo-mode-badge');
@@ -1075,6 +1177,7 @@ export class CozyRoomScene {
 
     if (roomEl) roomEl.textContent = str;
     if (pcEl) pcEl.textContent = str;
+    if (deskosEl) deskosEl.textContent = str;
     pcBtn?.classList.toggle('running', this.pomodoro.running);
     if (bigEl) bigEl.textContent = str;
     if (badgeEl) {
@@ -1088,6 +1191,7 @@ export class CozyRoomScene {
     const pop = document.getElementById('pomodoro-popover');
     const btnRoom = document.getElementById('btn-room-pomodoro');
     const btnPc = document.getElementById('btn-pc-pomodoro');
+    const btnDesk = document.getElementById('btn-deskos-pomodoro');
 
     const togglePop = (e) => {
       e?.stopPropagation();
@@ -1102,7 +1206,15 @@ export class CozyRoomScene {
 
     document.addEventListener('pointerdown', (e) => {
       if (!pop || pop.classList.contains('hidden')) return;
-      if (!pop.contains(e.target) && e.target !== btnRoom && e.target !== btnPc && !btnRoom?.contains(e.target) && !btnPc?.contains(e.target)) {
+      if (
+        !pop.contains(e.target) &&
+        e.target !== btnRoom &&
+        e.target !== btnPc &&
+        e.target !== btnDesk &&
+        !btnRoom?.contains(e.target) &&
+        !btnPc?.contains(e.target) &&
+        !btnDesk?.contains(e.target)
+      ) {
         pop.classList.add('hidden');
       }
     });
@@ -1149,6 +1261,7 @@ export class CozyRoomScene {
             : '🍅 Pausa finalizada! Pronto para mais 25 min de Excel.';
           this.showRoomToast(msg);
           this.excel.showToast(msg);
+          this.deskos?.showToast(msg);
         }
       }, 1000);
     }
@@ -1210,7 +1323,8 @@ export class CozyRoomScene {
   handleObjectInteract(id) {
     if (id === 'pc') {
       this.audio.playClick();
-      this.enterPcMode(false);
+      // Interagir com o computador no quarto 3D agora abre sempre o DeskOS!
+      this.enterPcMode(false, { target: 'deskos' });
     } else if (id === 'coffee') {
       this.audio.playCoffeeSip();
       this.controls.triggerSipAnimation();
@@ -1247,22 +1361,35 @@ export class CozyRoomScene {
   }
 
   /* ========================================================================
-     TRANSIÇÃO CINEMATOGRÁFICA SENTAR <-> LEVANTAR (PAUSA TOTAL DO WEBGL)
+     TRANSIÇÃO CINEMATOGRÁFICA SENTAR <-> DESKOS <-> EXCEL <-> LEVANTAR
+     (PAUSA TOTAL DO WEBGL ENQUANTO ESTIVER NO PC)
      ======================================================================== */
-  enterPcMode(instant = false) {
-    // Salva pose atual em pé
-    this.standingPose = {
-      pos: this.camera.position.clone(),
-      yaw: this.controls.yaw,
-      pitch: this.controls.pitch
-    };
+  enterPcMode(instant = false, { target = 'deskos', openExplorer = false, folder = null } = {}) {
+    // Só atualiza standingPose se estiver vindo do quarto 3D (WebGL rodando)
+    if (!this.isPaused) {
+      this.standingPose = {
+        pos: this.camera.position.clone(),
+        yaw: this.controls.yaw,
+        pitch: this.controls.pitch
+      };
+    }
 
     const finishEnter = () => {
       this.pause();
       this.controls.setEnabled(false);
       document.getElementById('room-view')?.classList.add('hidden');
-      document.getElementById('excel-view')?.classList.remove('hidden');
-      this.excel.onFocusEnter();
+      if (target === 'deskos') {
+        document.getElementById('excel-view')?.classList.add('hidden');
+        this.input.hideKeyboard();
+        this.input.setTrackpadActive(false);
+        this.monitorMode = 'deskos';
+        this.deskos?.show({ openExplorer, folder });
+      } else {
+        this.deskos?.hide();
+        document.getElementById('excel-view')?.classList.remove('hidden');
+        this.monitorMode = 'excel';
+        this.excel.onFocusEnter();
+      }
     };
 
     if (instant || this.isPaused) {
@@ -1280,10 +1407,32 @@ export class CozyRoomScene {
     });
   }
 
-  exitPcMode() {
-    this.updateMonitorFromExcel(this.excel.workbook);
+  switchPcToExcel() {
+    this.pause();
+    document.getElementById('room-view')?.classList.add('hidden');
+    this.deskos?.hide();
+    document.getElementById('excel-view')?.classList.remove('hidden');
+    this.monitorMode = 'excel';
+    this.excel.onFocusEnter();
+    this.updateMonitorFromExcel(this.excel.workbook, 'excel');
+  }
+
+  switchPcToDeskOS() {
+    this.pause();
     this.input.hideKeyboard();
     this.input.setTrackpadActive(false);
+    document.getElementById('excel-view')?.classList.add('hidden');
+    this.monitorMode = 'deskos';
+    this.deskos?.show({ openExplorer: false });
+    this.updateMonitorFromExcel(this.excel.workbook, 'deskos');
+  }
+
+  exitPcMode(fromMode = this.monitorMode) {
+    this.monitorMode = fromMode === 'deskos' ? 'deskos' : (this.excel.workbook ? 'excel' : 'deskos');
+    this.updateMonitorFromExcel(this.excel.workbook, this.monitorMode);
+    this.input.hideKeyboard();
+    this.input.setTrackpadActive(false);
+    this.deskos?.hide();
     document.getElementById('excel-view')?.classList.add('hidden');
     document.getElementById('room-view')?.classList.remove('hidden');
     this.resume();

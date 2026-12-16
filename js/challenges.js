@@ -385,6 +385,8 @@ export function createDefaultExercSheetById(sheetId) {
 export function createExercBasicoWorkbook() {
   return {
     name: 'Exerc_Basico_2016',
+    folder: 'Exercícios do Curso',
+    isSystem: true,
     activeSheetIndex: 1, // Inicia em Planilha2 para o jogador ativar Fixa1 no Desafio 1!
     sheets: [
       createSheetFixa1(),
@@ -400,13 +402,15 @@ export function createExercBasicoWorkbook() {
   };
 }
 
-/** Migra um Exerc_Basico_2016 salvo na V1/V2/V3 injetando apenas as abas novas (Fixa4..Fixa9) sem perder dados */
+/** Migra um Exerc_Basico_2016 salvo na V1/V2/V3/V4 injetando abas e campos novos sem perder dados */
 export function migrateExercBasicoWorkbook(wb) {
   if (!wb || !Array.isArray(wb.sheets)) return createExercBasicoWorkbook();
+  if (!wb.folder) wb.folder = 'Exercícios do Curso';
+  wb.isSystem = true;
+
   const existingIds = new Set(wb.sheets.map((s) => s.id));
   const existingNames = new Set(wb.sheets.map((s) => normalizeName(s.name)));
 
-  // Garante campos V3/V4 em todas as abas existentes
   for (const sh of wb.sheets) {
     if (!sh.merges) sh.merges = [];
     if (!sh.tables) sh.tables = [];
@@ -415,6 +419,9 @@ export function migrateExercBasicoWorkbook(wb) {
     if (!sh.charts) sh.charts = [];
     if (!sh.sortSpec) sh.sortSpec = [];
     if (!sh.orientation) sh.orientation = 'portrait';
+    if (!sh.condFormats) sh.condFormats = [];
+    if (!sh.freeze) sh.freeze = { rows: 0, cols: 0 };
+    if (!sh.validations) sh.validations = {};
   }
 
   const requiredIds = ['fixa4', 'fixa4_8', 'fixa5', 'fixa6', 'fixa7', 'fixa8', 'fixa9'];
@@ -426,6 +433,475 @@ export function migrateExercBasicoWorkbook(wb) {
     }
   }
   return wb;
+}
+
+/* ============================================================================
+   V5 — 6 PASTAS DE TRABALHO PRÉ-CARREGADAS EM "Desafios Extras/"
+   ============================================================================ */
+function makeEmptyExtraSheet(overrides) {
+  return {
+    zoom: 100,
+    orientation: 'portrait',
+    defaultRowHeight: 21,
+    rowHeights: {},
+    colWidths: {},
+    colWidthUnits: {},
+    cells: {},
+    styles: {},
+    merges: [],
+    tables: [],
+    charts: [],
+    sortSpec: [],
+    autoFittedCols: [],
+    condFormats: [],
+    freeze: { rows: 0, cols: 0 },
+    validations: {},
+    ...overrides
+  };
+}
+
+/** Desafio 10 — Metas_Equipe.xlsx */
+export function createMetasEquipeWorkbook() {
+  const hdrStyle = { bold: true, bg: '#d9e1f2', border: true };
+  return {
+    name: 'Metas_Equipe',
+    folder: 'Desafios Extras',
+    isSystem: true,
+    activeSheetIndex: 0,
+    sheets: [
+      makeEmptyExtraSheet({
+        id: 'metas',
+        name: 'Metas',
+        colWidths: { 0: 132, 1: 96, 2: 106, 3: 106, 4: 100, 5: 108, 6: 76 },
+        cells: {
+          A1: 'Vendedor', B1: 'Equipe', C1: 'Vendas', D1: 'Comissão', E1: 'Status',
+          F1: 'Taxa Fixa', G1: '5%',
+          A2: 'Lucas Pereira', B2: 'Norte', C2: '12.500,00',
+          A3: 'Camila Duarte', B3: 'Sul', C3: '8.400,00',
+          A4: 'Rafael Souza', B4: 'Sudeste', C4: '15.200,00',
+          A5: 'Beatriz Nogueira', B5: 'Sudeste', C5: '9.800,00',
+          A6: 'Thiago Mendes', B6: 'Nordeste', C6: '11.000,00',
+          A7: 'Juliana Castro', B7: 'Centro', C7: '7.200,00',
+          A8: 'Marcos Oliveira', B8: 'Sul', C8: '18.600,00'
+        },
+        styles: {
+          A1: hdrStyle, B1: hdrStyle, C1: hdrStyle, D1: hdrStyle, E1: hdrStyle,
+          F1: { bold: true, bg: '#fef3c7', border: true },
+          G1: { bold: true, bg: '#fef3c7', color: '#b45309', border: true },
+          C2: { currency: true }, C3: { currency: true }, C4: { currency: true },
+          C5: { currency: true }, C6: { currency: true }, C7: { currency: true }, C8: { currency: true },
+          D2: { currency: true }, D3: { currency: true }, D4: { currency: true },
+          D5: { currency: true }, D6: { currency: true }, D7: { currency: true }, D8: { currency: true }
+        }
+      })
+    ]
+  };
+}
+
+/** Desafio 11 — Gastos_Mensais.xlsx */
+export function createGastosMensaisWorkbook() {
+  const hdrStyle = { bold: true, bg: '#e2f2e9', border: true };
+  const sumHdr = { bold: true, bg: '#d9e1f2', border: true };
+  return {
+    name: 'Gastos_Mensais',
+    folder: 'Desafios Extras',
+    isSystem: true,
+    activeSheetIndex: 0,
+    sheets: [
+      makeEmptyExtraSheet({
+        id: 'gastos',
+        name: 'Gastos',
+        colWidths: { 0: 140, 1: 112, 2: 96, 3: 24, 4: 112, 5: 76, 6: 110 },
+        cells: {
+          A1: 'Descrição', B1: 'Categoria', C1: 'Valor',
+          A2: 'Supermercado Dia', B2: 'Alimentação', C2: '480,00',
+          A3: 'Aluguel Apto', B3: 'Moradia', C3: '1.850,00',
+          A4: 'Bilhete Metrô', B4: 'Transporte', C4: '160,00',
+          A5: 'Padaria Bairro', B5: 'Alimentação', C5: '95,50',
+          A6: 'Conta de Luz', B6: 'Moradia', C6: '210,00',
+          A7: 'Combustível', B7: 'Transporte', C7: '290,00',
+          A8: 'Feira Livre', B8: 'Alimentação', C8: '142,00',
+          A9: 'Condomínio', B9: 'Moradia', C9: '420,00',
+          A10: 'App Corrida', B10: 'Transporte', C10: '84,50',
+          A11: 'Restaurante Almoço', B11: 'Alimentação', C11: '188,00',
+          A12: 'Internet Fibra', B12: 'Moradia', C12: '120,00',
+          A13: 'Estacionamento', B13: 'Transporte', C13: '65,00',
+
+          E1: 'Categoria', F1: 'Qtd', G1: 'Total',
+          E2: 'Alimentação',
+          E3: 'Transporte',
+          E4: 'Moradia',
+          E5: 'Total Geral'
+        },
+        styles: {
+          A1: hdrStyle, B1: hdrStyle, C1: hdrStyle,
+          E1: sumHdr, F1: sumHdr, G1: sumHdr,
+          E5: { bold: true, bg: '#f1f5f9', border: true },
+          F5: { bold: true, bg: '#f1f5f9', border: true },
+          G5: { bold: true, bg: '#f1f5f9', border: true },
+          C2: { currency: true }, C3: { currency: true }, C4: { currency: true },
+          C5: { currency: true }, C6: { currency: true }, C7: { currency: true },
+          C8: { currency: true }, C9: { currency: true }, C10: { currency: true },
+          C11: { currency: true }, C12: { currency: true }, C13: { currency: true }
+        }
+      })
+    ]
+  };
+}
+
+/** Desafio 12 — Catalogo_PROCV.xlsx */
+export function createCatalogoProcvWorkbook() {
+  const hdrStyle = { bold: true, bg: '#d9e1f2', border: true };
+  const prodHdr = { bold: true, bg: '#e2f2e9', border: true };
+  return {
+    name: 'Catalogo_PROCV',
+    folder: 'Desafios Extras',
+    isSystem: true,
+    activeSheetIndex: 0,
+    sheets: [
+      makeEmptyExtraSheet({
+        id: 'pedido',
+        name: 'Pedido',
+        colWidths: { 0: 84, 1: 156, 2: 106, 3: 70, 4: 112 },
+        cells: {
+          A1: 'Código', B1: 'Produto', C1: 'Preço Unit.', D1: 'Qtd', E1: 'Subtotal',
+          A2: 'P002', D2: '2',
+          A3: 'P005', D3: '1',
+          A4: 'P001', D4: '4',
+          A5: 'P004', D5: '3',
+          D6: 'Total', E6: ''
+        },
+        styles: {
+          A1: hdrStyle, B1: hdrStyle, C1: hdrStyle, D1: hdrStyle, E1: hdrStyle,
+          D6: { bold: true, bg: '#fef3c7', border: true },
+          E6: { bold: true, bg: '#fef3c7', border: true, currency: true },
+          C2: { currency: true }, C3: { currency: true }, C4: { currency: true }, C5: { currency: true },
+          E2: { currency: true }, E3: { currency: true }, E4: { currency: true }, E5: { currency: true }
+        }
+      }),
+      makeEmptyExtraSheet({
+        id: 'produtos',
+        name: 'Produtos',
+        colWidths: { 0: 84, 1: 162, 2: 102, 3: 82 },
+        cells: {
+          A1: 'Código', B1: 'Produto', C1: 'Preço', D1: 'Estoque',
+          A2: 'P001', B2: 'Teclado Mecânico', C2: '249,90', D2: '34',
+          A3: 'P002', B3: 'Mouse Sem Fio', C3: '129,50', D3: '52',
+          A4: 'P003', B4: 'Monitor 24 Pol', C4: '899,00', D4: '15',
+          A5: 'P004', B5: 'Headset USB', C5: '189,00', D5: '28',
+          A6: 'P005', B6: 'Webcam Full HD', C6: '310,00', D6: '19',
+          A7: 'P006', B7: 'Suporte Notebook', C7: '89,90', D7: '41',
+          A8: 'P007', B8: 'Hub USB-C 7 em 1', C8: '159,00', D8: '22',
+          A9: 'P008', B9: 'Mousepad Desk', C9: '69,00', D9: '60'
+        },
+        styles: {
+          A1: prodHdr, B1: prodHdr, C1: prodHdr, D1: prodHdr,
+          C2: { currency: true }, C3: { currency: true }, C4: { currency: true }, C5: { currency: true },
+          C6: { currency: true }, C7: { currency: true }, C8: { currency: true }, C9: { currency: true }
+        }
+      })
+    ]
+  };
+}
+
+/** Desafio 13 (Chefão 1) — Financas_Chefao.xlsx */
+export function createFinancasChefaoWorkbook() {
+  const hdrStyle = { bold: true, bg: '#e2f2e9', border: true };
+  const sumHdr = { bold: true, bg: '#d9e1f2', border: true };
+  return {
+    name: 'Financas_Chefao',
+    folder: 'Desafios Extras',
+    isSystem: true,
+    activeSheetIndex: 0,
+    sheets: [
+      makeEmptyExtraSheet({
+        id: 'financas',
+        name: 'Finanças',
+        colWidths: { 0: 136, 1: 108, 2: 96, 3: 22, 4: 108, 5: 100, 6: 102, 7: 98 },
+        cells: {
+          A1: 'Descrição', B1: 'Categoria', C1: 'Valor',
+          A2: 'Aluguel Mensal', B2: 'Moradia', C2: '1.750,00',
+          A3: 'Condomínio', B3: 'Moradia', C3: '390,00',
+          A4: 'Energia Elétrica', B4: 'Moradia', C4: '180,00',
+          A5: 'Supermercado Mês', B5: 'Alimentação', C5: '680,00',
+          A6: 'Delivery FDS', B6: 'Alimentação', C6: '340,00',
+          A7: 'Cafeteria / Lanches', B7: 'Alimentação', C7: '210,00',
+          A8: 'Metrô & Ônibus', B8: 'Transporte', C8: '220,00',
+          A9: 'Gasolina', B9: 'Transporte', C9: '310,00',
+          A10: 'Cinema & Show', B10: 'Lazer', C10: '290,00',
+          A11: 'Streaming & Games', B11: 'Lazer', C11: '185,00',
+          A12: 'Passeio Fim de Semana', B12: 'Lazer', C12: '245,00',
+          A13: 'Plano de Saúde', B13: 'Saúde', C13: '380,00',
+          A14: 'Farmácia', B14: 'Saúde', C14: '115,00',
+          A15: 'Internet Casa', B15: 'Moradia', C15: '110,00',
+          A16: 'Feira Hortifruti', B16: 'Alimentação', C16: '150,00',
+
+          E1: 'Categoria', F1: 'Orçamento', G1: 'Gasto Real', H1: 'Status',
+          E2: 'Moradia', F2: '2.500,00',
+          E3: 'Alimentação', F3: '1.100,00',
+          E4: 'Transporte', F4: '600,00',
+          E5: 'Lazer', F5: '500,00',
+          E6: 'Saúde', F6: '550,00'
+        },
+        styles: {
+          A1: hdrStyle, B1: hdrStyle, C1: hdrStyle,
+          E1: sumHdr, F1: sumHdr, G1: sumHdr, H1: sumHdr,
+          C2: { currency: true }, C3: { currency: true }, C4: { currency: true }, C5: { currency: true },
+          C6: { currency: true }, C7: { currency: true }, C8: { currency: true }, C9: { currency: true },
+          C10: { currency: true }, C11: { currency: true }, C12: { currency: true }, C13: { currency: true },
+          C14: { currency: true }, C15: { currency: true }, C16: { currency: true },
+          F2: { currency: true }, F3: { currency: true }, F4: { currency: true }, F5: { currency: true }, F6: { currency: true },
+          G2: { currency: true }, G3: { currency: true }, G4: { currency: true }, G5: { currency: true }, G6: { currency: true }
+        }
+      })
+    ]
+  };
+}
+
+/** Desafio 14 (Chefão 2) — RH_Chefao.xlsx */
+export function createRhChefaoWorkbook() {
+  const hdrStyle = { bold: true, bg: '#d9e1f2', border: true };
+  const cHdr = { bold: true, bg: '#e2f2e9', border: true };
+  return {
+    name: 'RH_Chefao',
+    folder: 'Desafios Extras',
+    isSystem: true,
+    activeSheetIndex: 0,
+    sheets: [
+      makeEmptyExtraSheet({
+        id: 'folha',
+        name: 'Folha',
+        colWidths: { 0: 132, 1: 102, 2: 122, 3: 80, 4: 104, 5: 94, 6: 108 },
+        cells: {
+          A1: 'Funcionário', B1: 'Departamento', C1: 'Cargo', D1: 'Avaliação', E1: 'Salário Base', F1: 'Bônus', G1: 'Salário Final',
+          A2: 'Diego Ferreira', B2: 'Tecnologia', C2: 'Dev Sênior', D2: '9,2',
+          A3: 'Amanda Costa', B3: 'Vendas', C3: 'Executivo Contas', D3: '8,5',
+          A4: 'Bruno Lima', B4: 'Tecnologia', C4: 'Dev Pleno', D4: '7,4',
+          A5: 'Carla Nunes', B5: 'Financeiro', C5: 'Analista BI', D5: '8,8',
+          A6: 'Eduardo Silva', B6: 'Tecnologia', C6: 'Coordenador', D6: '8,6',
+          A7: 'Fernanda Dias', B7: 'RH', C7: 'Analista RH', D7: '9,0',
+          A8: 'Gabriel Rocha', B8: 'Tecnologia', C8: 'Dev Pleno', D8: '8,1',
+          A9: 'Helena Prado', B9: 'Vendas', C9: 'Coordenador', D9: '7,2',
+          A10: 'Igor Santana', B10: 'Financeiro', C10: 'Analista BI', D10: '6,9',
+          A11: 'Larissa Melo', B11: 'RH', C11: 'Analista RH', D11: '8,4'
+        },
+        styles: {
+          A1: hdrStyle, B1: hdrStyle, C1: hdrStyle, D1: hdrStyle, E1: hdrStyle, F1: hdrStyle, G1: hdrStyle,
+          E2: { currency: true }, E3: { currency: true }, E4: { currency: true }, E5: { currency: true }, E6: { currency: true },
+          E7: { currency: true }, E8: { currency: true }, E9: { currency: true }, E10: { currency: true }, E11: { currency: true },
+          F2: { currency: true }, F3: { currency: true }, F4: { currency: true }, F5: { currency: true }, F6: { currency: true },
+          F7: { currency: true }, F8: { currency: true }, F9: { currency: true }, F10: { currency: true }, F11: { currency: true },
+          G2: { currency: true }, G3: { currency: true }, G4: { currency: true }, G5: { currency: true }, G6: { currency: true },
+          G7: { currency: true }, G8: { currency: true }, G9: { currency: true }, G10: { currency: true }, G11: { currency: true }
+        }
+      }),
+      makeEmptyExtraSheet({
+        id: 'cargos',
+        name: 'Cargos',
+        colWidths: { 0: 140, 1: 112 },
+        cells: {
+          A1: 'Cargo', B1: 'Salário Base',
+          A2: 'Dev Pleno', B2: '7.500,00',
+          A3: 'Dev Sênior', B3: '11.200,00',
+          A4: 'Analista BI', B4: '6.800,00',
+          A5: 'Executivo Contas', B5: '5.900,00',
+          A6: 'Analista RH', B6: '5.400,00',
+          A7: 'Coordenador', B7: '12.500,00'
+        },
+        styles: {
+          A1: cHdr, B1: cHdr,
+          B2: { currency: true }, B3: { currency: true }, B4: { currency: true },
+          B5: { currency: true }, B6: { currency: true }, B7: { currency: true }
+        }
+      })
+    ]
+  };
+}
+
+/** Desafio 15 (Chefão Final) — Relatorio_Final.xlsx */
+export function createRelatorioFinalWorkbook() {
+  const hdrStyle = { bold: true, bg: '#e2f2e9', border: true };
+  const kpiHdr = { bold: true, bg: '#d9e1f2', border: true };
+  const rowsData = [
+    ['Jan', 'Lucas Pereira', 'Sudeste', 'Concluída', '24', '42.300,00'],
+    ['Fev', 'Camila Duarte', 'Sul', 'Concluída', '21', '38.900,00'],
+    ['Mar', 'Rafael Souza', 'Sudeste', 'Concluída', '29', '49.500,00'],
+    ['Abr', 'Juliana Castro', 'Nordeste', 'Pendente', '18', '31.200,00'],
+    ['Mai', 'Thiago Mendes', 'Sudeste', 'Concluída', '27', '46.800,00'],
+    ['Jun', 'Beatriz Nogueira', 'Sul', 'Concluída', '32', '53.400,00'],
+    ['Jul', 'Marcos Oliveira', 'Nordeste', 'Pendente', '19', '34.600,00'],
+    ['Ago', 'Lucas Pereira', 'Sudeste', 'Concluída', '30', '51.200,00'],
+    ['Set', 'Camila Duarte', 'Sul', 'Concluída', '26', '47.900,00'],
+    ['Out', 'Rafael Souza', 'Sudeste', 'Concluída', '33', '56.100,00'],
+    ['Nov', 'Thiago Mendes', 'Centro', 'Concluída', '35', '59.700,00'],
+    ['Dez', 'Beatriz Nogueira', 'Sudeste', 'Concluída', '39', '64.800,00']
+  ];
+
+  const painelCells = {
+    A1: 'RELATÓRIO EXECUTIVO 2026',
+    A2: 'Mês', B2: 'Vendedor', C2: 'Região', D2: 'Status', E2: 'Pedidos', F2: 'Vendas',
+    H2: 'Indicador KPI', I2: 'Resultado',
+    H3: 'Total Vendas',
+    H4: 'Média Mensal',
+    H5: 'Maior Venda',
+    H6: 'Vendas Concluídas',
+    H7: 'Vendedor Destaque'
+  };
+  const painelStyles = {
+    A1: { bold: true },
+    A2: hdrStyle, B2: hdrStyle, C2: hdrStyle, D2: hdrStyle, E2: hdrStyle, F2: hdrStyle,
+    H2: kpiHdr, I2: kpiHdr,
+    H3: { bold: true, border: true }, H4: { bold: true, border: true }, H5: { bold: true, border: true },
+    H6: { bold: true, border: true }, H7: { bold: true, border: true },
+    I3: { currency: true, border: true }, I4: { currency: true, border: true }, I5: { currency: true, border: true },
+    I6: { currency: true, border: true }, I7: { bold: true, border: true }
+  };
+  const destaquesCells = { A1: 'Venda', B1: 'Vendedor' };
+  const destaquesStyles = { A1: kpiHdr, B1: kpiHdr };
+
+  rowsData.forEach((row, idx) => {
+    const r = idx + 3;
+    painelCells[`A${r}`] = row[0];
+    painelCells[`B${r}`] = row[1];
+    painelCells[`C${r}`] = row[2];
+    painelCells[`D${r}`] = row[3];
+    painelCells[`E${r}`] = row[4];
+    painelCells[`F${r}`] = row[5];
+    painelStyles[`F${r}`] = { currency: true };
+
+    const dr = idx + 2;
+    destaquesCells[`A${dr}`] = row[5];
+    destaquesCells[`B${dr}`] = row[1];
+    destaquesStyles[`A${dr}`] = { currency: true };
+  });
+
+  return {
+    name: 'Relatorio_Final',
+    folder: 'Desafios Extras',
+    isSystem: true,
+    activeSheetIndex: 0,
+    sheets: [
+      makeEmptyExtraSheet({
+        id: 'painel',
+        name: 'Painel',
+        // Colunas propositalmente estreitas para destacar o AutoAjuste!
+        colWidths: { 0: 56, 1: 72, 2: 64, 3: 66, 4: 58, 5: 72, 6: 22, 7: 132, 8: 124 },
+        cells: painelCells,
+        styles: painelStyles
+      }),
+      makeEmptyExtraSheet({
+        id: 'destaques',
+        name: 'Destaques',
+        colWidths: { 0: 112, 1: 148 },
+        cells: destaquesCells,
+        styles: destaquesStyles
+      })
+    ]
+  };
+}
+
+const EXTRA_WORKBOOK_FACTORIES = {
+  Metas_Equipe: createMetasEquipeWorkbook,
+  Gastos_Mensais: createGastosMensaisWorkbook,
+  Catalogo_PROCV: createCatalogoProcvWorkbook,
+  Financas_Chefao: createFinancasChefaoWorkbook,
+  RH_Chefao: createRhChefaoWorkbook,
+  Relatorio_Final: createRelatorioFinalWorkbook
+};
+
+/** Retorna mapa com as 6 pastas de trabalho pré-carregadas de Desafios Extras/ */
+export function createExtraWorkbooksMap() {
+  const out = {};
+  for (const [key, fn] of Object.entries(EXTRA_WORKBOOK_FACTORIES)) {
+    out[key] = fn();
+  }
+  return out;
+}
+
+/** Cria uma cópia limpa de qualquer pasta de trabalho do sistema pelo nome */
+export function createDefaultWorkbookByName(name) {
+  const clean = String(name ?? '').replace(/\.xlsx$/i, '');
+  if (normalizeName(clean) === 'EXERC_BASICO_2016') return createExercBasicoWorkbook();
+  const entry = Object.entries(EXTRA_WORKBOOK_FACTORIES).find(
+    ([k]) => normalizeName(k) === normalizeName(clean)
+  );
+  return entry ? entry[1]() : null;
+}
+
+/* ============================================================================
+   CONQUISTAS / MARCOS ESTRUTURADOS (PREPARADO PARA A ESTANTE 3D DA V6)
+   ============================================================================ */
+export const ACHIEVEMENTS_DEF = [
+  {
+    id: 'mod1_2',
+    icon: '🥉',
+    title: 'Primeiros Passos no Escritório',
+    desc: 'Concluiu os Módulos 1 e 2 (Desafios 1 a 3)',
+    requiredChallenges: ['desafio1', 'desafio2', 'desafio3']
+  },
+  {
+    id: 'mod3',
+    icon: '🥈',
+    title: 'Arquiteto de Tabelas',
+    desc: 'Concluiu o Módulo 3 (Desafios 4 a 6)',
+    requiredChallenges: ['desafio4', 'desafio5', 'desafio6']
+  },
+  {
+    id: 'official_course',
+    icon: '🎓',
+    title: 'Certificado Curso Oficial',
+    desc: 'Concluiu todos os Módulos 1 a 5 (Desafios 1 a 9)',
+    requiredChallenges: ['desafio1', 'desafio2', 'desafio3', 'desafio4', 'desafio5', 'desafio6', 'desafio7', 'desafio8', 'desafio9']
+  },
+  {
+    id: 'formula_master',
+    icon: '⚡',
+    title: 'Mestre das Fórmulas',
+    desc: 'Dominou PROCV, SOMASE, SE e $ (Desafios 10 a 12)',
+    requiredChallenges: ['desafio10', 'desafio11', 'desafio12']
+  },
+  {
+    id: 'excel_master',
+    icon: '🏆',
+    title: 'Excel Master 100%',
+    desc: 'Concluiu todos os 15 desafios do Excel Cozy 3D!',
+    requiredChallenges: [
+      'desafio1', 'desafio2', 'desafio3', 'desafio4', 'desafio5',
+      'desafio6', 'desafio7', 'desafio8', 'desafio9', 'desafio10',
+      'desafio11', 'desafio12', 'desafio13', 'desafio14', 'desafio15'
+    ]
+  }
+];
+
+export function createEmptyAchievementsMap() {
+  const map = {};
+  for (const ach of ACHIEVEMENTS_DEF) {
+    map[ach.id] = { unlocked: false, unlockedAt: null };
+  }
+  return map;
+}
+
+/** Sincroniza conquistas a partir de progressState.completedChallenges e retorna IDs recém-desbloqueados */
+export function syncAchievements(progressState) {
+  if (!progressState.achievements) {
+    progressState.achievements = createEmptyAchievementsMap();
+  }
+  const completed = progressState.completedChallenges || {};
+  const newlyUnlocked = [];
+  for (const ach of ACHIEVEMENTS_DEF) {
+    if (!progressState.achievements[ach.id]) {
+      progressState.achievements[ach.id] = { unlocked: false, unlockedAt: null };
+    }
+    const allDone = ach.requiredChallenges.every((id) => Boolean(completed[id]));
+    if (allDone && !progressState.achievements[ach.id].unlocked) {
+      progressState.achievements[ach.id] = {
+        unlocked: true,
+        unlockedAt: new Date().toISOString()
+      };
+      newlyUnlocked.push(ach.id);
+    }
+  }
+  return newlyUnlocked;
 }
 
 /** Cria o modelo 'Lista de filmes' (encontrado em Arquivo -> Novo -> Pesquisar Modelos) */
@@ -608,6 +1084,92 @@ export const CHALLENGES_DEF = [
       { id: 'c9_print_landscape', label: '4. Configure a orientação para Paisagem e abra Visualizar Impressão do gráfico.', hint: 'Vá em Layout da Página → Orientação ▾ → Paisagem, depois abra Arquivo → Imprimir (ou 🖨️ Visualizar Impressão em Design do Gráfico).' },
       { id: 'c9_move_sheet', label: '5. Mova o gráfico para uma nova planilha.', hint: 'Selecione o gráfico → guia "Design do Gráfico" → "Mover Gráfico" → escolha "Nova planilha" e clique em OK.' },
       { id: 'c9_save_close', label: '6. Salve e feche a pasta de trabalho.', hint: 'Toque no disquete 💾 e depois em Arquivo → Fechar.' }
+    ]
+  },
+  // ==================== BLOCO A — FÓRMULAS E LÓGICA (MERCADO DE TRABALHO) ====================
+  {
+    id: 'desafio10',
+    title: 'Desafio 10 — Metas e Comissões',
+    subtitle: 'Bloco A · Fórmulas & Referência Absoluta ($)',
+    openInDeskOS: true,
+    resetWorkbookName: 'Metas_Equipe',
+    steps: [
+      { id: 'c10_open', label: '1. Abra Metas_Equipe.xlsx pelo DeskOS ou Menu Arquivo.', hint: 'No DeskOS abra Meus Arquivos → Desafios Extras → Metas_Equipe.xlsx (ou no Excel: Arquivo → Abrir).' },
+      { id: 'c10_comm', label: '2. Em D2 calcule =C2*$G$1 (com $) e use AutoFill até D8.', hint: 'Em D2 digite =C2*$G$1 (use a tecla $ ou F4 no mini-teclado!). Depois ative AutoFill na barra de fórmulas e arraste a alça âmbar até D8.' },
+      { id: 'c10_status', label: '3. Em E2:E8 use =SE(C2>=10000;"Bateu";"Abaixo").', hint: 'Em E2 digite =SE(C2>=10000;"Bateu";"Abaixo") e use AutoFill até E8.' },
+      { id: 'c10_cf', label: '4. Aplique Formatação Condicional em E2:E8 ("Bateu" Verde e "Abaixo" Vermelho).', hint: 'Selecione E2:E8 → Página Inicial → 🎨 Form. Condicional → Texto que Contém "Bateu" (Verde) → Aplicar; repita para "Abaixo" (Vermelho).' },
+      { id: 'c10_save', label: '5. Salve a pasta de trabalho.', hint: 'Clique no disquete 💾 ou use CTRL + B.' }
+    ]
+  },
+  {
+    id: 'desafio11',
+    title: 'Desafio 11 — Controle por Categoria',
+    subtitle: 'Bloco A · CONT.SE, SOMASE e Moeda',
+    openInDeskOS: true,
+    resetWorkbookName: 'Gastos_Mensais',
+    steps: [
+      { id: 'c11_open', label: '1. Abra Gastos_Mensais.xlsx.', hint: 'No DeskOS: Meus Arquivos → Desafios Extras → Gastos_Mensais.xlsx (ou Arquivo → Abrir).' },
+      { id: 'c11_contse', label: '2. Em F2:F4 use CONT.SE para contar lançamentos por categoria.', hint: 'Em F2 digite =CONT.SE($B$2:$B$13;E2) e preencha até F4 (Alimentação=4, Transporte=4, Moradia=4).' },
+      { id: 'c11_somase', label: '3. Em G2:G4 use SOMASE para somar o gasto de cada categoria.', hint: 'Em G2 digite =SOMASE($B$2:$B$13;E2;$C$2:$C$13) e use AutoFill até G4.' },
+      { id: 'c11_total_curr', label: '4. Em G5 calcule o Total Geral com SOMA e formate G2:G5 como Moeda (R$).', hint: 'Em G5 digite =SOMA(G2:G4). Depois selecione G2:G5 e clique no botão R$ na guia Página Inicial.' },
+      { id: 'c11_save', label: '5. Salve a pasta de trabalho.', hint: 'Clique no disquete 💾 ou pressione CTRL + B.' }
+    ]
+  },
+  {
+    id: 'desafio12',
+    title: 'Desafio 12 — Consulta de Estoque (PROCV)',
+    subtitle: 'Bloco A · PROCV entre Abas',
+    openInDeskOS: true,
+    resetWorkbookName: 'Catalogo_PROCV',
+    steps: [
+      { id: 'c12_open', label: '1. Abra Catalogo_PROCV.xlsx (abas Pedido e Produtos).', hint: 'No DeskOS: Meus Arquivos → Desafios Extras → Catalogo_PROCV.xlsx.' },
+      { id: 'c12_procv_prod', label: '2. Em Pedido (B2:B5) use PROCV exato para buscar o Nome do Produto.', hint: 'Em B2 digite =PROCV(A2;Produtos!$A$2:$D$9;2;FALSO) (ou 0 no final) e use AutoFill até B5.' },
+      { id: 'c12_procv_price', label: '3. Em Pedido (C2:C5) use PROCV exato para buscar o Preço Unitário.', hint: 'Em C2 digite =PROCV(A2;Produtos!$A$2:$D$9;3;FALSO) e use AutoFill até C5.' },
+      { id: 'c12_totals', label: '4. Calcule o Subtotal (E2:E5) e o Total do Pedido em E6 (=SOMA(E2:E5)).', hint: 'Em E2 digite =D2*C2 e arraste AutoFill até E5. Em E6 digite =SOMA(E2:E5).' },
+      { id: 'c12_save', label: '5. Salve a pasta de trabalho.', hint: 'Clique no disquete 💾 ou pressione CTRL + B.' }
+    ]
+  },
+  // ==================== BLOCO B — DESAFIOS "CHEFÃO" (VIDA REAL) ====================
+  {
+    id: 'desafio13',
+    title: 'Desafio 13 (Chefão 1) — Finanças Pessoais',
+    subtitle: 'Bloco B · Congelar Painéis, SOMASE, SE & Pizza',
+    openInDeskOS: true,
+    resetWorkbookName: 'Financas_Chefao',
+    steps: [
+      { id: 'c13_open', label: '1. Abra Financas_Chefao.xlsx.', hint: 'No DeskOS: Meus Arquivos → Desafios Extras → Financas_Chefao.xlsx.' },
+      { id: 'c13_freeze', label: '2. Congele a Linha Superior (guia Exibir → Congelar Painéis).', hint: 'Vá na guia Exibir → clique em ❄️ Congelar Painéis ▾ → Congelar Linha Superior.' },
+      { id: 'c13_formulas', label: '3. Em G2:G6 calcule o Gasto Real com SOMASE e em H2:H6 o Status com SE.', hint: 'Em G2 digite =SOMASE($B$2:$B$16;E2;$C$2:$C$16) até G6. Em H2 digite =SE(G2>F2;"Acima";"OK") até H6.' },
+      { id: 'c13_cf', label: '4. Aplique Formatação Condicional em H2:H6 destacando alertas acima do orçamento.', hint: 'Selecione H2:H6 → Página Inicial → 🎨 Form. Condicional → Texto que Contém "Acima" → Vermelho → Aplicar.' },
+      { id: 'c13_pie_save', label: '5. Insira um Gráfico de Pizza dos gastos por categoria e salve.', hint: 'Vá em Inserir → 🥧 Gráfico de Pizza (exibindo Categoria × Gasto Real/Valor) e clique no disquete 💾 para salvar.' }
+    ]
+  },
+  {
+    id: 'desafio14',
+    title: 'Desafio 14 (Chefão 2) — Folha de RH',
+    subtitle: 'Bloco B · PROCV, SE, Tabela, Classificar e Filtrar',
+    openInDeskOS: true,
+    resetWorkbookName: 'RH_Chefao',
+    steps: [
+      { id: 'c14_open', label: '1. Abra RH_Chefao.xlsx.', hint: 'No DeskOS: Meus Arquivos → Desafios Extras → RH_Chefao.xlsx.' },
+      { id: 'c14_procv', label: '2. Em E2:E11 use PROCV na aba Cargos para buscar o Salário Base.', hint: 'Em E2 digite =PROCV(C2;Cargos!$A$2:$B$7;2;FALSO) e use AutoFill até E11.' },
+      { id: 'c14_bonus_final', label: '3. Calcule Bônus em F2:F11 (=SE(D2>=8;E2*10%;0)) e Salário Final em G2:G11 (=E2+F2).', hint: 'Em F2 digite =SE(D2>=8;E2*10%;0) até F11; em G2 digite =E2+F2 até G11.' },
+      { id: 'c14_tbl_sort_filter', label: '4. Converta em Tabela, classifique (Departamento A→Z + Salário Final Maior→Menor) e filtre Tecnologia.', hint: 'Clique em A1 → Formatar como Tabela → Dados → Classificar (Nível 1: Departamento A→Z; Nível 2: Salário Final Maior→Menor) → filtre Departamento = Tecnologia.' },
+      { id: 'c14_save', label: '5. Salve a pasta de trabalho.', hint: 'Clique no disquete 💾 ou pressione CTRL + B.' }
+    ]
+  },
+  {
+    id: 'desafio15',
+    title: 'Desafio 15 (Chefão Final) — Relatório Executivo',
+    subtitle: 'Bloco B · Projeto Completo DeskOS + Excel Master',
+    openInDeskOS: true,
+    resetWorkbookName: 'Relatorio_Final',
+    steps: [
+      { id: 'c15_open_deskos', label: '1. Abra Relatorio_Final.xlsx pelo Explorador de Arquivos do DeskOS.', hint: 'Clique em ▬ DeskOS (se estiver no Excel) → abra 📁 Meus Arquivos → pasta Desafios Extras → abra Relatorio_Final.xlsx.' },
+      { id: 'c15_title_autofit', label: '2. Mescle e centralize A1:F1 com cor de preenchimento e aplique AutoAjuste nas colunas A:F.', hint: 'Selecione A1:F1 → Mesclar e Centralizar + cor de preenchimento. Depois selecione as colunas A até F (SHIFT+Clique) → Formatar ▾ → AutoAjuste da Largura.' },
+      { id: 'c15_kpis', label: '3. Preencha os KPIs em I3:I7 usando SOMA, MÉDIA, MÁXIMO, SOMASE ("Concluída") e PROCV (Destaques).', hint: 'I3: =SOMA(F3:F14) | I4: =MÉDIA(F3:F14) | I5: =MÁXIMO(F3:F14) | I6: =SOMASE(D3:D14;"Concluída";F3:F14) | I7: =PROCV(I5;Destaques!$A$2:$B$13;2;FALSO).' },
+      { id: 'c15_line_move', label: '4. Crie um Gráfico de Linhas da evolução mensal (Mês × Vendas) e Mova para uma nova planilha.', hint: 'Vá em Inserir → 📈 Gráfico de Linhas → na guia Design do Gráfico clique em ↗ Mover Gráfico → Nova planilha → OK.' },
+      { id: 'c15_print_close', label: '5. Configure Paisagem, abra Visualizar Impressão, salve e feche a pasta de trabalho.', hint: 'Layout da Página → Orientação → Paisagem → Arquivo → Imprimir (Visualizar Impressão) → feche a prévia → Salve 💾 → Arquivo → Fechar.' }
     ]
   }
 ];
@@ -1158,6 +1720,345 @@ export function evaluateChallengesProgress(progressState, event, snapshot) {
     markStep('desafio9', 'c9_save_close');
   }
 
+  // Helper: checa se existe regra de formatação condicional que cubra determinada célula/intervalo
+  const hasCondFormatMatch = (sh, colLetter, predicate) => {
+    const rules = sh?.condFormats || [];
+    return rules.some((rule) => {
+      const rangeStr = String(rule.range || '').toUpperCase();
+      const coversCol = rangeStr.includes(colLetter);
+      return coversCol && predicate(rule);
+    });
+  };
+
+  // ---------------- DESAFIO 10 (Metas_Equipe: $G$1 + AutoFill, SE, Formatação Condicional) ----------------
+  if (wbName === 'METAS_EQUIPE') {
+    markStep('desafio10', 'c10_open');
+    const sh = getSheetByNorm('METAS') || activeSheet;
+    if (sh) {
+      const d2Raw = String(sh.cells?.D2 ?? '').toUpperCase();
+      const hasAbsG1 = d2Raw.includes('$G$1') || d2Raw.includes('G$1') || d2Raw.includes('$G1');
+      let commOk = hasAbsG1;
+      for (let r = 2; r <= 8 && commOk; r++) {
+        const raw = String(sh.cells?.[`D${r}`] ?? '').trim();
+        const cVal = parsePtBrNumber(sh.cells?.[`C${r}`]);
+        const ev = evaluateCell(`D${r}`, sh, new Set(), wb);
+        if (!raw.startsWith('=') || !ev.ok || Number.isNaN(cVal) || Math.abs(Number(ev.value) - cVal * 0.05) > 0.1) {
+          commOk = false;
+        }
+      }
+      if (commOk) markStep('desafio10', 'c10_comm');
+
+      let statusOk = true;
+      for (let r = 2; r <= 8 && statusOk; r++) {
+        const raw = normalizeName(sh.cells?.[`E${r}`] ?? '');
+        const cVal = parsePtBrNumber(sh.cells?.[`C${r}`]);
+        const ev = evaluateCell(`E${r}`, sh, new Set(), wb);
+        const expected = cVal >= 10000 ? 'BATEU' : 'ABAIXO';
+        if (!raw.startsWith('=') || !raw.includes('SE(') || !ev.ok || normalizeName(ev.value) !== expected) {
+          statusOk = false;
+        }
+      }
+      if (statusOk) markStep('desafio10', 'c10_status');
+
+      const hasGreenBateu = hasCondFormatMatch(
+        sh,
+        'E',
+        (rule) => rule.preset === 'green' && normalizeName(rule.value).includes('BATEU')
+      );
+      const hasRedAbaixo = hasCondFormatMatch(
+        sh,
+        'E',
+        (rule) => rule.preset === 'red' && normalizeName(rule.value).includes('ABAIXO')
+      );
+      if (hasGreenBateu && hasRedAbaixo) markStep('desafio10', 'c10_cf');
+
+      const c10 = progressState.completedSteps.desafio10 || {};
+      if ((event?.type === 'save' || event?.type === 'save_as') && c10.c10_comm && c10.c10_status && c10.c10_cf) {
+        markStep('desafio10', 'c10_save');
+      }
+    }
+  }
+
+  // ---------------- DESAFIO 11 (Gastos_Mensais: CONT.SE, SOMASE, SOMA + Moeda) ----------------
+  if (wbName === 'GASTOS_MENSAIS') {
+    markStep('desafio11', 'c11_open');
+    const sh = getSheetByNorm('GASTOS') || activeSheet;
+    if (sh) {
+      const expectedCounts = [4, 4, 4];
+      const expectedSums = [905.5, 599.5, 2600];
+      let contOk = true;
+      for (let i = 0; i < 3 && contOk; i++) {
+        const r = i + 2;
+        const raw = normalizeName(sh.cells?.[`F${r}`] ?? '');
+        const ev = evaluateCell(`F${r}`, sh, new Set(), wb);
+        if (!raw.startsWith('=') || !raw.includes('CONT.SE(') || !ev.ok || Number(ev.value) !== expectedCounts[i]) {
+          contOk = false;
+        }
+      }
+      if (contOk) markStep('desafio11', 'c11_contse');
+
+      let somaSeOk = true;
+      for (let i = 0; i < 3 && somaSeOk; i++) {
+        const r = i + 2;
+        const raw = normalizeName(sh.cells?.[`G${r}`] ?? '');
+        const ev = evaluateCell(`G${r}`, sh, new Set(), wb);
+        if (!raw.startsWith('=') || !raw.includes('SOMASE(') || !ev.ok || Math.abs(Number(ev.value) - expectedSums[i]) > 0.1) {
+          somaSeOk = false;
+        }
+      }
+      if (somaSeOk) markStep('desafio11', 'c11_somase');
+
+      const g5Raw = normalizeName(sh.cells?.G5 ?? '');
+      const g5Ev = evaluateCell('G5', sh, new Set(), wb);
+      const totalOk = g5Raw.startsWith('=') && g5Raw.includes('SOMA(') && g5Ev.ok && Math.abs(Number(g5Ev.value) - 4105) < 0.1;
+      const currOk = ['G2', 'G3', 'G4', 'G5'].every((id) => Boolean(sh.styles?.[id]?.currency));
+      if (totalOk && currOk) markStep('desafio11', 'c11_total_curr');
+
+      const c11 = progressState.completedSteps.desafio11 || {};
+      if ((event?.type === 'save' || event?.type === 'save_as') && c11.c11_contse && c11.c11_somase && c11.c11_total_curr) {
+        markStep('desafio11', 'c11_save');
+      }
+    }
+  }
+
+  // ---------------- DESAFIO 12 (Catalogo_PROCV: PROCV entre abas, Subtotal, Total) ----------------
+  if (wbName === 'CATALOGO_PROCV') {
+    markStep('desafio12', 'c12_open');
+    const sh = getSheetByNorm('PEDIDO') || activeSheet;
+    if (sh) {
+      const expectedProds = ['MOUSE SEM FIO', 'WEBCAM FULL HD', 'TECLADO MECANICO', 'HEADSET USB'];
+      const expectedPrices = [129.5, 310, 249.9, 189];
+      const expectedSubs = [259, 310, 999.6, 567];
+
+      let prodOk = true;
+      for (let i = 0; i < 4 && prodOk; i++) {
+        const r = i + 2;
+        const raw = normalizeName(sh.cells?.[`B${r}`] ?? '');
+        const ev = evaluateCell(`B${r}`, sh, new Set(), wb);
+        if (!raw.startsWith('=') || !raw.includes('PROCV(') || !ev.ok || normalizeName(ev.value) !== expectedProds[i]) {
+          prodOk = false;
+        }
+      }
+      if (prodOk) markStep('desafio12', 'c12_procv_prod');
+
+      let priceOk = true;
+      for (let i = 0; i < 4 && priceOk; i++) {
+        const r = i + 2;
+        const raw = normalizeName(sh.cells?.[`C${r}`] ?? '');
+        const ev = evaluateCell(`C${r}`, sh, new Set(), wb);
+        if (!raw.startsWith('=') || !raw.includes('PROCV(') || !ev.ok || Math.abs(Number(ev.value) - expectedPrices[i]) > 0.05) {
+          priceOk = false;
+        }
+      }
+      if (priceOk) markStep('desafio12', 'c12_procv_price');
+
+      let subOk = true;
+      for (let i = 0; i < 4 && subOk; i++) {
+        const r = i + 2;
+        const raw = String(sh.cells?.[`E${r}`] ?? '').trim();
+        const ev = evaluateCell(`E${r}`, sh, new Set(), wb);
+        if (!raw.startsWith('=') || !ev.ok || Math.abs(Number(ev.value) - expectedSubs[i]) > 0.1) {
+          subOk = false;
+        }
+      }
+      const e6Raw = normalizeName(sh.cells?.E6 ?? '');
+      const e6Ev = evaluateCell('E6', sh, new Set(), wb);
+      const totOk = e6Raw.startsWith('=') && e6Raw.includes('SOMA(') && e6Ev.ok && Math.abs(Number(e6Ev.value) - 2135.6) < 0.1;
+      if (subOk && totOk) markStep('desafio12', 'c12_totals');
+
+      const c12 = progressState.completedSteps.desafio12 || {};
+      if ((event?.type === 'save' || event?.type === 'save_as') && c12.c12_procv_prod && c12.c12_procv_price && c12.c12_totals) {
+        markStep('desafio12', 'c12_save');
+      }
+    }
+  }
+
+  // ---------------- DESAFIO 13 (Chefão 1 — Financas_Chefao: Congelar, SOMASE, SE, CF, Pizza) ----------------
+  if (wbName === 'FINANCAS_CHEFAO') {
+    markStep('desafio13', 'c13_open');
+    const sh = getSheetByNorm('FINANCAS') || activeSheet;
+    if (sh) {
+      if ((sh.freeze?.rows || 0) >= 1) {
+        markStep('desafio13', 'c13_freeze');
+      }
+
+      const expectedReal = [2430, 1380, 530, 720, 495];
+      let somaseOk = true;
+      for (let i = 0; i < 5 && somaseOk; i++) {
+        const r = i + 2;
+        const raw = normalizeName(sh.cells?.[`G${r}`] ?? '');
+        const ev = evaluateCell(`G${r}`, sh, new Set(), wb);
+        if (!raw.startsWith('=') || !raw.includes('SOMASE(') || !ev.ok || Math.abs(Number(ev.value) - expectedReal[i]) > 0.1) {
+          somaseOk = false;
+        }
+      }
+
+      let seOk = true;
+      const statusVals = [];
+      for (let i = 0; i < 5 && seOk; i++) {
+        const r = i + 2;
+        const raw = normalizeName(sh.cells?.[`H${r}`] ?? '');
+        const ev = evaluateCell(`H${r}`, sh, new Set(), wb);
+        if (!raw.startsWith('=') || !raw.includes('SE(') || !ev.ok || String(ev.value ?? '').trim() === '') {
+          seOk = false;
+        } else {
+          statusVals.push(normalizeName(ev.value));
+        }
+      }
+      // Linhas 3 (Alimentação) e 5 (Lazer) ultrapassam o orçamento -> devem diferir das linhas OK (2, 4, 6)
+      if (somaseOk && seOk && statusVals.length === 5) {
+        const okMatch = statusVals[0] === statusVals[2] && statusVals[0] === statusVals[4];
+        const overMatch = statusVals[1] === statusVals[3] && statusVals[1] !== statusVals[0];
+        if (okMatch && overMatch) markStep('desafio13', 'c13_formulas');
+      }
+
+      const cfOk = hasCondFormatMatch(sh, 'H', () => true);
+      if (cfOk) markStep('desafio13', 'c13_cf');
+
+      const hasPie = (wb.sheets || []).some(
+        (s) => (s.type === 'chart' && s.chart?.type === 'pie') || (s.charts || []).some((ch) => ch.type === 'pie')
+      );
+      const c13 = progressState.completedSteps.desafio13 || {};
+      if ((event?.type === 'save' || event?.type === 'save_as') && hasPie && c13.c13_freeze && c13.c13_formulas && c13.c13_cf) {
+        markStep('desafio13', 'c13_pie_save');
+      }
+    }
+  }
+
+  // ---------------- DESAFIO 14 (Chefão 2 — RH_Chefao: PROCV, SE, Tabela, Classificar 2 níveis, Filtrar Tecnologia) ----------------
+  if (wbName === 'RH_CHEFAO') {
+    markStep('desafio14', 'c14_open');
+    const folha = getSheetByNorm('FOLHA') || activeSheet;
+    const cargos = getSheetByNorm('CARGOS');
+    if (folha && cargos) {
+      const salaryByRole = new Map();
+      for (let r = 2; r <= 7; r++) {
+        const role = normalizeName(cargos.cells?.[`A${r}`]);
+        const sal = parsePtBrNumber(cargos.cells?.[`B${r}`]);
+        if (role && !Number.isNaN(sal)) salaryByRole.set(role, sal);
+      }
+
+      let procvOk = true;
+      let bonusFinalOk = true;
+      for (let r = 2; r <= 11; r++) {
+        const role = normalizeName(folha.cells?.[`C${r}`]);
+        const expectedSal = salaryByRole.get(role);
+        const evalScore = parsePtBrNumber(folha.cells?.[`D${r}`]);
+
+        const eRaw = normalizeName(folha.cells?.[`E${r}`] ?? '');
+        const eEv = evaluateCell(`E${r}`, folha, new Set(), wb);
+        if (!eRaw.startsWith('=') || !eRaw.includes('PROCV(') || !eEv.ok || expectedSal === undefined || Math.abs(Number(eEv.value) - expectedSal) > 0.5) {
+          procvOk = false;
+        }
+
+        const fRaw = normalizeName(folha.cells?.[`F${r}`] ?? '');
+        const fEv = evaluateCell(`F${r}`, folha, new Set(), wb);
+        const expectedBonus = !Number.isNaN(evalScore) && evalScore >= 8 && expectedSal ? expectedSal * 0.1 : 0;
+        if (!fRaw.startsWith('=') || !fRaw.includes('SE(') || !fEv.ok || Math.abs(Number(fEv.value) - expectedBonus) > 0.5) {
+          bonusFinalOk = false;
+        }
+
+        const gRaw = String(folha.cells?.[`G${r}`] ?? '').trim();
+        const gEv = evaluateCell(`G${r}`, folha, new Set(), wb);
+        if (!gRaw.startsWith('=') || !gEv.ok || expectedSal === undefined || Math.abs(Number(gEv.value) - (expectedSal + expectedBonus)) > 0.5) {
+          bonusFinalOk = false;
+        }
+      }
+      if (procvOk) markStep('desafio14', 'c14_procv');
+      if (bonusFinalOk) markStep('desafio14', 'c14_bonus_final');
+
+      const tbl14 = (folha.tables || [])[0] || null;
+      const spec14 = folha.sortSpec || [];
+      const sortOk =
+        spec14.length >= 2 &&
+        Number(spec14[0].col) === 1 && spec14[0].dir === 'asc' &&
+        Number(spec14[1].col) === 6 && spec14[1].dir === 'desc';
+      const fDept = tbl14?.filters?.[1];
+      const filterOk = Array.isArray(fDept) && fDept.length === 1 && normalizeName(fDept[0]) === 'TECNOLOGIA';
+      if (tbl14 && sortOk && filterOk) markStep('desafio14', 'c14_tbl_sort_filter');
+
+      const c14 = progressState.completedSteps.desafio14 || {};
+      if ((event?.type === 'save' || event?.type === 'save_as') && c14.c14_procv && c14.c14_bonus_final && c14.c14_tbl_sort_filter) {
+        markStep('desafio14', 'c14_save');
+      }
+    }
+  }
+
+  // ---------------- DESAFIO 15 (Chefão Final — Relatorio_Final: DeskOS, Mesclar+AutoAjuste, KPIs, Linhas movido, Paisagem+Imprimir+Fechar) ----------------
+  if (
+    event?.type === 'open_workbook' &&
+    event?.source === 'deskos' &&
+    cleanFileName(event.fileName || wb?.name) === 'RELATORIO_FINAL'
+  ) {
+    markStep('desafio15', 'c15_open_deskos');
+  }
+
+  if (wbName === 'RELATORIO_FINAL') {
+    const painel = getSheetByNorm('PAINEL') || wb.sheets[0];
+    if (painel) {
+      const mergedA1F1 = hasMerge(painel, 'A1:F1');
+      const a1Style = painel.styles?.A1 || {};
+      const titleStyled = Boolean(a1Style.bg) && (a1Style.align === 'center' || mergedA1F1);
+      const autoFitted = new Set(painel.autoFittedCols || []);
+      const colsAF = [0, 1, 2, 3, 4, 5].every((c) => autoFitted.has(c));
+      if (mergedA1F1 && titleStyled && colsAF) {
+        markStep('desafio15', 'c15_title_autofit');
+      }
+
+      const i3Raw = normalizeName(painel.cells?.I3 ?? '');
+      const i4Raw = normalizeName(painel.cells?.I4 ?? '');
+      const i5Raw = normalizeName(painel.cells?.I5 ?? '');
+      const i6Raw = normalizeName(painel.cells?.I6 ?? '');
+      const i7Raw = normalizeName(painel.cells?.I7 ?? '');
+
+      const i3Ev = evaluateCell('I3', painel, new Set(), wb);
+      const i4Ev = evaluateCell('I4', painel, new Set(), wb);
+      const i5Ev = evaluateCell('I5', painel, new Set(), wb);
+      const i6Ev = evaluateCell('I6', painel, new Set(), wb);
+      const i7Ev = evaluateCell('I7', painel, new Set(), wb);
+
+      const i3Ok = i3Raw.startsWith('=') && i3Raw.includes('SOMA(') && i3Ev.ok && Math.abs(Number(i3Ev.value) - 576400) < 1;
+      const i4Ok = i4Raw.startsWith('=') && i4Raw.includes('MEDIA(') && i4Ev.ok && Math.abs(Number(i4Ev.value) - 576400 / 12) < 1;
+      const i5Ok = i5Raw.startsWith('=') && i5Raw.includes('MAXIMO(') && i5Ev.ok && Math.abs(Number(i5Ev.value) - 64800) < 1;
+      const i6Ok = i6Raw.startsWith('=') && i6Raw.includes('SOMASE(') && i6Ev.ok && Math.abs(Number(i6Ev.value) - 510600) < 1;
+      const i7Ok = i7Raw.startsWith('=') && i7Raw.includes('PROCV(') && i7Ev.ok && normalizeName(i7Ev.value) === 'BEATRIZ NOGUEIRA';
+
+      if (i3Ok && i4Ok && i5Ok && i6Ok && i7Ok) {
+        markStep('desafio15', 'c15_kpis');
+      }
+
+      const movedLineSheet = (wb.sheets || []).find((s) => s.type === 'chart' && s.chart?.type === 'line');
+      if (movedLineSheet) {
+        markStep('desafio15', 'c15_line_move');
+      }
+
+      if (event?.type === 'print_preview' && event.orientation === 'landscape') {
+        progressState.meta.c15PrintOk = true;
+      }
+
+      const c15 = progressState.completedSteps.desafio15 || {};
+      if (
+        (event?.type === 'save' || event?.type === 'save_as') &&
+        c15.c15_title_autofit &&
+        c15.c15_kpis &&
+        c15.c15_line_move &&
+        progressState.meta.c15PrintOk
+      ) {
+        progressState.meta.c15SavedReady = true;
+      }
+    }
+  }
+
+  if (
+    event?.type === 'close_workbook' &&
+    cleanFileName(event.fileName) === 'RELATORIO_FINAL' &&
+    progressState.completedSteps.desafio15?.c15_line_move &&
+    progressState.meta.c15PrintOk &&
+    progressState.meta.c15SavedReady
+  ) {
+    markStep('desafio15', 'c15_print_close');
+  }
+
   // Verifica desafios recém-completados (totalmente genérico para N desafios!)
   for (const ch of CHALLENGES_DEF) {
     const map = progressState.completedSteps[ch.id] || {};
@@ -1168,7 +2069,10 @@ export function evaluateChallengesProgress(progressState, event, snapshot) {
     }
   }
 
-  return { newlyCompletedSteps, newlyCompletedChallenges };
+  // Sincroniza conquistas estruturadas (preparadas para a estante 3D da V6)
+  const newlyUnlockedAchievements = syncAchievements(progressState);
+
+  return { newlyCompletedSteps, newlyCompletedChallenges, newlyUnlockedAchievements };
 }
 
 function createEmptyCompletedMap() {
@@ -1178,9 +2082,10 @@ function createEmptyCompletedMap() {
 }
 
 export class ChallengesManager {
-  constructor(audio, { onEnterPc } = {}) {
+  constructor(audio, { onEnterPc, onOpenDeskOS } = {}) {
     this.audio = audio;
     this.onEnterPc = onEnterPc;
+    this.onOpenDeskOS = onOpenDeskOS;
     this.excel = null;
     this.state = this.loadState();
 
@@ -1190,10 +2095,15 @@ export class ChallengesManager {
       postit: document.getElementById('challenge-postit'),
       postitTitle: document.getElementById('postit-title'),
       postitSteps: document.getElementById('postit-steps'),
-      postitHintBox: document.getElementById('postit-hint-box')
+      postitHintBox: document.getElementById('postit-hint-box'),
+      achToast: document.getElementById('achievement-toast'),
+      achToastTitle: document.getElementById('ach-toast-title'),
+      achToastDesc: document.getElementById('ach-toast-desc'),
+      achToastIcon: document.getElementById('ach-toast-icon')
     };
 
     this.hintVisible = false;
+    this.achToastTimer = null;
     this.bindEvents();
     this.renderAll();
   }
@@ -1207,19 +2117,31 @@ export class ChallengesManager {
       activeChallengeId: null,
       completedSteps: createEmptyCompletedMap(),
       completedChallenges: {},
-      meta: { c3SavedWithData: false, c4SavedReady: false, c8SavedReady: false, c9SavedReady: false }
+      achievements: createEmptyAchievementsMap(),
+      meta: {
+        c3SavedWithData: false,
+        c4SavedReady: false,
+        c8SavedReady: false,
+        c9SavedReady: false,
+        c15PrintOk: false,
+        c15SavedReady: false
+      }
     };
     try {
       const raw = localStorage.getItem(CHALLENGES_STORAGE_KEY);
       if (!raw) return defaults;
       const parsed = JSON.parse(raw);
-      return {
+      const merged = {
         ...defaults,
         ...parsed,
         completedSteps: { ...defaults.completedSteps, ...(parsed.completedSteps || {}) },
         completedChallenges: { ...(parsed.completedChallenges || {}) },
+        achievements: { ...defaults.achievements, ...(parsed.achievements || {}) },
         meta: { ...defaults.meta, ...(parsed.meta || {}) }
       };
+      // Sincroniza conquistas retroativamente para jogadores vindos da V1–V4
+      syncAchievements(merged);
+      return merged;
     } catch {
       return defaults;
     }
@@ -1236,6 +2158,7 @@ export class ChallengesManager {
   bindEvents() {
     document.getElementById('btn-hud-challenges')?.addEventListener('click', () => this.openModal());
     document.getElementById('btn-pc-challenges')?.addEventListener('click', () => this.openModal());
+    document.getElementById('btn-deskos-challenges')?.addEventListener('click', () => this.openModal());
 
     document.querySelectorAll('[data-close-overlay="challenges-modal"]').forEach((el) => {
       el.addEventListener('click', () => this.closeModal());
@@ -1384,6 +2307,7 @@ export class ChallengesManager {
   }
 
   activateChallenge(challengeId) {
+    const ch = CHALLENGES_DEF.find((c) => c.id === challengeId);
     this.audio?.playClick();
     this.state.activeChallengeId = challengeId;
     this.hintVisible = false;
@@ -1391,10 +2315,15 @@ export class ChallengesManager {
     this.closeModal();
     this.dom.postit?.classList.remove('collapsed');
     this.renderAll();
-    this.onEnterPc?.();
+
+    if (ch?.openInDeskOS && this.onOpenDeskOS) {
+      this.onOpenDeskOS(ch);
+    } else {
+      this.onEnterPc?.();
+    }
   }
 
-  /** Restaura apenas a(s) aba(s) e o checklist de um desafio específico sem afetar os demais */
+  /** Restaura apenas a(s) aba(s) ou pasta de trabalho e o checklist de um desafio específico sem afetar os demais */
   resetChallengeSheet(challengeId) {
     const ch = CHALLENGES_DEF.find((c) => c.id === challengeId);
     if (!ch) return;
@@ -1405,25 +2334,51 @@ export class ChallengesManager {
     if (challengeId === 'desafio4') this.state.meta.c4SavedReady = false;
     if (challengeId === 'desafio8') this.state.meta.c8SavedReady = false;
     if (challengeId === 'desafio9') this.state.meta.c9SavedReady = false;
+    if (challengeId === 'desafio15') {
+      this.state.meta.c15PrintOk = false;
+      this.state.meta.c15SavedReady = false;
+    }
     this.saveState();
 
-    if (this.excel && Array.isArray(ch.resetSheetIds)) {
-      this.excel.resetExercSheets(ch.resetSheetIds, { removeChartSheets: challengeId === 'desafio9' });
+    if (this.excel) {
+      if (ch.resetWorkbookName) {
+        this.excel.resetWorkbookByName(ch.resetWorkbookName);
+      } else if (Array.isArray(ch.resetSheetIds)) {
+        this.excel.resetExercSheets(ch.resetSheetIds, { removeChartSheets: challengeId === 'desafio9' });
+      }
     }
     this.renderAll();
-    this.excel?.showToast(`Aba(s) do ${ch.title.split('—')[0].trim()} restaurada(s)!`);
+    this.excel?.showToast(`Arquivo/aba do ${ch.title.split('—')[0].trim()} restaurado!`);
+  }
+
+  showAchievementToast(achievementId) {
+    const ach = ACHIEVEMENTS_DEF.find((a) => a.id === achievementId);
+    if (!ach || !this.dom.achToast) return;
+    if (this.dom.achToastIcon) this.dom.achToastIcon.textContent = ach.icon;
+    if (this.dom.achToastTitle) this.dom.achToastTitle.textContent = `Conquista Desbloqueada: ${ach.title}`;
+    if (this.dom.achToastDesc) this.dom.achToastDesc.textContent = ach.desc;
+    this.dom.achToast.classList.remove('hidden');
+    clearTimeout(this.achToastTimer);
+    this.achToastTimer = setTimeout(() => this.dom.achToast?.classList.add('hidden'), 4600);
   }
 
   notify(event, snapshot) {
-    const { newlyCompletedSteps, newlyCompletedChallenges } = evaluateChallengesProgress(
+    const { newlyCompletedSteps, newlyCompletedChallenges, newlyUnlockedAchievements } = evaluateChallengesProgress(
       this.state,
       event,
       snapshot
     );
-    if (newlyCompletedSteps.length > 0 || newlyCompletedChallenges.length > 0) {
+    if (
+      newlyCompletedSteps.length > 0 ||
+      newlyCompletedChallenges.length > 0 ||
+      newlyUnlockedAchievements.length > 0
+    ) {
       this.saveState();
       this.renderAll();
-      if (newlyCompletedChallenges.length > 0) {
+      if (newlyUnlockedAchievements.length > 0) {
+        this.audio?.playChallengeComplete();
+        this.showAchievementToast(newlyUnlockedAchievements[0]);
+      } else if (newlyCompletedChallenges.length > 0) {
         const ch = CHALLENGES_DEF.find((c) => c.id === newlyCompletedChallenges[0]);
         this.audio?.playChallengeComplete();
         this.excel?.showToast(`🏆 ${ch?.title || 'Desafio'} concluído com sucesso!`);
@@ -1438,7 +2393,15 @@ export class ChallengesManager {
       activeChallengeId: null,
       completedSteps: createEmptyCompletedMap(),
       completedChallenges: {},
-      meta: { c3SavedWithData: false, c4SavedReady: false, c8SavedReady: false, c9SavedReady: false }
+      achievements: createEmptyAchievementsMap(),
+      meta: {
+        c3SavedWithData: false,
+        c4SavedReady: false,
+        c8SavedReady: false,
+        c9SavedReady: false,
+        c15PrintOk: false,
+        c15SavedReady: false
+      }
     };
     this.hintVisible = false;
     this.saveState();
@@ -1454,13 +2417,31 @@ export class ChallengesManager {
     if (!this.dom.cards) return;
     this.dom.cards.innerHTML = '';
 
+    // Faixa resumida de Conquistas / Marcos (dados prontos para a Estante 3D da V6)
+    const achWrap = document.createElement('div');
+    achWrap.className = 'achievements-strip';
+    const unlockedCount = ACHIEVEMENTS_DEF.filter((a) => this.state.achievements?.[a.id]?.unlocked).length;
+    achWrap.innerHTML = `
+      <div class="ach-strip-head">
+        <span>🏆 Conquistas (${unlockedCount}/${ACHIEVEMENTS_DEF.length})</span>
+        <span class="ach-strip-sub">Troféus salvos para a Estante 3D</span>
+      </div>
+      <div class="ach-badges-row">
+        ${ACHIEVEMENTS_DEF.map((a) => {
+          const ok = Boolean(this.state.achievements?.[a.id]?.unlocked);
+          return `<span class="ach-pill ${ok ? 'unlocked' : ''}" title="${a.desc}">${a.icon} ${a.title}</span>`;
+        }).join('')}
+      </div>
+    `;
+    this.dom.cards.appendChild(achWrap);
+
     for (const ch of CHALLENGES_DEF) {
       const doneMap = this.state.completedSteps[ch.id] || {};
       const doneCount = ch.steps.filter((s) => doneMap[s.id]).length;
       const isComplete = Boolean(this.state.completedChallenges[ch.id]);
 
       const card = document.createElement('div');
-      card.className = `challenge-card ${isComplete ? 'completed' : ''}`;
+      card.className = `challenge-card ${isComplete ? 'completed' : ''} ${ch.openInDeskOS ? 'extra-challenge' : ''}`;
       card.innerHTML = `
         <div class="challenge-card-head">
           <span class="challenge-module">${ch.subtitle || ''}</span>
@@ -1481,16 +2462,18 @@ export class ChallengesManager {
       btn.type = 'button';
       btn.className = 'excel-primary-btn';
       btn.setAttribute('data-start-challenge', ch.id);
-      btn.textContent = isComplete ? 'Revisar no PC' : 'Ativar e Ir ao PC';
+      btn.textContent = isComplete
+        ? 'Revisar no PC'
+        : (ch.openInDeskOS ? 'Ativar no DeskOS' : 'Ativar e Ir ao PC');
       btn.addEventListener('click', () => this.activateChallenge(ch.id));
       actions.appendChild(btn);
 
-      if (Array.isArray(ch.resetSheetIds) && ch.resetSheetIds.length > 0) {
+      if ((Array.isArray(ch.resetSheetIds) && ch.resetSheetIds.length > 0) || ch.resetWorkbookName) {
         const resetBtn = document.createElement('button');
         resetBtn.type = 'button';
         resetBtn.className = 'excel-secondary-btn challenge-reset-sheet-btn';
         resetBtn.setAttribute('data-reset-sheet', ch.id);
-        resetBtn.title = 'Restaurar apenas a aba e o checklist deste desafio';
+        resetBtn.title = 'Restaurar apenas a aba/arquivo e o checklist deste desafio';
         resetBtn.textContent = '↺ Resetar Aba';
         resetBtn.addEventListener('click', () => this.resetChallengeSheet(ch.id));
         actions.appendChild(resetBtn);
@@ -1504,14 +2487,17 @@ export class ChallengesManager {
   renderPostit() {
     if (!this.dom.postit) return;
     const ch = CHALLENGES_DEF.find((c) => c.id === this.state.activeChallengeId);
+    const deskBanner = document.getElementById('deskos-challenge-pill');
     if (!ch) {
       this.dom.postit.classList.add('hidden');
+      deskBanner?.classList.add('hidden');
       return;
     }
 
     const doneMap = this.state.completedSteps[ch.id] || {};
     const doneCount = ch.steps.filter((s) => doneMap[s.id]).length;
-    this.dom.postitTitle.textContent = `${ch.title.split('—')[0].trim()} (${doneCount}/${ch.steps.length})`;
+    const shortTitle = ch.title.split('—')[0].trim();
+    this.dom.postitTitle.textContent = `${shortTitle} (${doneCount}/${ch.steps.length})`;
     this.dom.postitSteps.innerHTML = ch.steps
       .map(
         (s) => `
@@ -1524,5 +2510,14 @@ export class ChallengesManager {
       .join('');
     this.dom.postit.classList.remove('hidden');
     this.renderPostitHint();
+
+    // Mostra lembrete compacto no DeskOS quando um desafio está ativo
+    if (deskBanner) {
+      const nextStep = ch.steps.find((s) => !doneMap[s.id]);
+      deskBanner.textContent = nextStep
+        ? `📋 ${shortTitle} (${doneCount}/${ch.steps.length}): ${nextStep.label}`
+        : `🏆 ${shortTitle} concluído!`;
+      deskBanner.classList.remove('hidden');
+    }
   }
 }
