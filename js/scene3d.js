@@ -1,14 +1,14 @@
 /**
- * scene3d.js (V2) — Quarto 3D Low-Poly Cozy Aprimorado + Pomodoro 3D + Clima + Monitor Dinâmico
+ * scene3d.js (V6) — Quarto 3D PBR Cozy + Estante de Troféus 3D + Quarto Vivo + Sala e Cozinha
  *
- * Novidades V2:
- * - Texturas procedurais ricas (madeira com veios, tapete tramado geométrico, céu em 4 estados)
- * - Feixe de luz volumétrica entrando pela janela + partículas de poeira iluminadas
- * - Clima alternável (Limpo ↔ Chuva animada no vidro da janela + som de chuva sincronizado)
- * - Objetos extras interativos no 3D: Abajur clicável, Janela clicável e Relógio Pomodoro 3D na mesa
- * - Monitor 3D dinâmico espelhando ao vivo a planilha real editada no Excel
- * - Transição suave de câmera ao sentar/levantar do PC + pausa absoluta do WebGL no modo PC
- * - Modo Econômico (Eco Mode) no HUD para economizar bateria em celulares mais antigos
+ * Novidades V6:
+ * - Materiais PBR reais (Albedo + Normal + Roughness 512×512 PNG offline) + PMREMGenerator Dia/Noite
+ * - Seletor de Qualidade Gráfica em 3 níveis (Econômico / Alto / Ultra) + contador opcional de FPS
+ * - Estante de Troféus 3D + Quadro de Certificado personalizável sincronizados com as 5 conquistas V5
+ * - Quarto Vivo: Caixa de Som clicável (BGM), Relógio de Parede 3D funcional, PC com ventoinha/LED,
+ *   Suporte com Fone de Ouvido, livros empilhados e pôsteres 512×640 nítidos
+ * - Transição segura com fade (350ms) para Sala de Estar + Cozinha Integrada mantendo apenas 1 cômodo na GPU
+ * - Regressão zero no DeskOS, Excel Desktop, 15 Desafios, Pomodoro, Clima e pausa total do WebGL no PC
  */
 
 import * as THREE from 'three';
@@ -19,90 +19,50 @@ import { ChallengesManager } from './challenges.js';
 import { ExcelDesktopApp } from './excel-app.js';
 import { DeskOSApp } from './deskos.js';
 import { InputOverlay } from './input-overlay.js';
+import { PBRTextureLibrary } from './textures-pbr.js';
+import { TrophyShelf3D } from './trophies3d.js';
+import { LivingKitchenRoom } from './rooms/living-kitchen.js';
 import { evaluateCell, formatPtBrNumber, parsePtBrNumber } from './formula-engine.js';
 
 const ECO_STORAGE_KEY = 'excelCozy3d_eco_v2';
+const QUALITY_STORAGE_KEY = 'excelCozy3d_quality_v6';
+const FPS_STORAGE_KEY = 'excelCozy3d_fps_v6';
 
-function createWoodFloorTexture() {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#9e6f4a';
-  ctx.fillRect(0, 0, 512, 512);
-
-  const plankH = 64;
-  const palette = ['#9b6b47', '#a97954', '#946542', '#b0805a'];
-  for (let row = 0; row < 8; row++) {
-    const y = row * plankH;
-    ctx.fillStyle = palette[row % palette.length];
-    ctx.fillRect(0, y, 512, plankH - 2);
-
-    // Veios sutis da madeira
-    ctx.strokeStyle = 'rgba(72, 42, 22, 0.14)';
-    ctx.lineWidth = 1.5;
-    for (let g = 0; g < 6; g++) {
-      ctx.beginPath();
-      const gy = y + 8 + g * 9;
-      ctx.moveTo(0, gy);
-      ctx.bezierCurveTo(160, gy + ((row + g) % 2 ? 3 : -3), 340, gy - 2, 512, gy);
-      ctx.stroke();
-    }
-
-    // Emenda horizontal e vertical
-    ctx.fillStyle = 'rgba(58, 34, 18, 0.55)';
-    ctx.fillRect(0, y + plankH - 2, 512, 2);
-    const seamX = ((row * 137) % 360) + 60;
-    ctx.fillRect(seamX, y, 2, plankH);
+const QUALITY_CONFIG = {
+  eco: {
+    label: 'Eco',
+    icon: '🔋',
+    maxDpr: 1.0,
+    shadowSize: 512,
+    anisotropy: 1,
+    lightShaft: false,
+    dustCount: 0,
+    exposure: 1.02,
+    toast: 'Qualidade Econômica · Sombras 512px e máxima bateria 🔋'
+  },
+  high: {
+    label: 'Alto',
+    icon: '⚡',
+    maxDpr: 1.5,
+    shadowSize: 1024,
+    anisotropy: 4,
+    lightShaft: true,
+    dustCount: 20,
+    exposure: 1.08,
+    toast: 'Qualidade Alta · PBR completo e 60fps estáveis ⚡'
+  },
+  ultra: {
+    label: 'Ultra',
+    icon: '✨',
+    maxDpr: 2.0,
+    shadowSize: 2048,
+    anisotropy: 8,
+    lightShaft: true,
+    dustCount: 32,
+    exposure: 1.12,
+    toast: 'Qualidade Ultra · Sombras 2048px, reflexos PBR e feixe rico ✨'
   }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
-  return tex;
-}
-
-function createRugTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d');
-
-  ctx.fillStyle = '#c97b5d';
-  ctx.fillRect(0, 0, 256, 256);
-
-  // Moldura creme interna
-  ctx.strokeStyle = '#f3dcc8';
-  ctx.lineWidth = 14;
-  ctx.strokeRect(18, 18, 220, 220);
-
-  // Trama geométrica aconchegante
-  ctx.fillStyle = '#e7c4a8';
-  ctx.fillRect(32, 32, 192, 192);
-
-  ctx.strokeStyle = 'rgba(155, 84, 58, 0.35)';
-  ctx.lineWidth = 3;
-  for (let i = 44; i < 216; i += 24) {
-    ctx.beginPath();
-    ctx.moveTo(32, i);
-    ctx.lineTo(224, i);
-    ctx.stroke();
-  }
-  ctx.fillStyle = '#b45c3e';
-  for (let x = 56; x <= 200; x += 48) {
-    for (let y = 56; y <= 200; y += 48) {
-      ctx.beginPath();
-      ctx.moveTo(x, y - 10);
-      ctx.lineTo(x + 10, y);
-      ctx.lineTo(x, y + 10);
-      ctx.lineTo(x - 10, y);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-  return new THREE.CanvasTexture(c);
-}
+};
 
 function createLightShaftTexture() {
   const c = document.createElement('canvas');
@@ -110,51 +70,110 @@ function createLightShaftTexture() {
   c.height = 256;
   const ctx = c.getContext('2d');
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, 'rgba(255, 240, 195, 0.28)');
-  grad.addColorStop(0.55, 'rgba(255, 236, 180, 0.11)');
+  grad.addColorStop(0, 'rgba(255, 240, 195, 0.30)');
+  grad.addColorStop(0.55, 'rgba(255, 236, 180, 0.12)');
   grad.addColorStop(1, 'rgba(255, 236, 180, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 256);
   return new THREE.CanvasTexture(c);
 }
 
-function createPosterTexture(bg, accent, line1, line2) {
+function createPosterTexture(bg, accent, line1, line2, extraLines = []) {
   const c = document.createElement('canvas');
-  c.width = 180;
-  c.height = 240;
+  c.width = 512;
+  c.height = 640;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 180, 240);
 
+  // Fundo + moldura interna editorial
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 640);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 10;
+  ctx.strokeRect(22, 22, 468, 596);
+
+  // Ilustração geométrica minimalista
   ctx.fillStyle = accent;
   ctx.beginPath();
-  ctx.arc(90, 92, 40, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#263238';
-  ctx.beginPath();
-  ctx.moveTo(15, 168);
-  ctx.lineTo(75, 102);
-  ctx.lineTo(135, 168);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = '#37474f';
-  ctx.beginPath();
-  ctx.moveTo(65, 168);
-  ctx.lineTo(125, 112);
-  ctx.lineTo(170, 168);
-  ctx.closePath();
+  ctx.arc(256, 200, 96, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = '#1e293b';
-  ctx.font = 'bold 15px sans-serif';
+  ctx.beginPath();
+  ctx.moveTo(46, 390);
+  ctx.lineTo(200, 224);
+  ctx.lineTo(354, 390);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#334155';
+  ctx.beginPath();
+  ctx.moveTo(186, 390);
+  ctx.lineTo(342, 246);
+  ctx.lineTo(466, 390);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 42px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(line1, 90, 200);
-  ctx.font = '12px sans-serif';
-  ctx.fillStyle = '#475569';
-  ctx.fillText(line2, 90, 220);
-  return new THREE.CanvasTexture(c);
+  ctx.fillText(line1, 256, 462);
+
+  ctx.font = 'bold 26px monospace';
+  ctx.fillStyle = '#334155';
+  ctx.fillText(line2, 256, 510);
+
+  if (extraLines.length) {
+    ctx.font = '20px monospace';
+    ctx.fillStyle = '#475569';
+    extraLines.forEach((txt, idx) => {
+      ctx.fillText(txt, 256, 548 + idx * 28);
+    });
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWallClockFaceTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fdf8ef';
+  ctx.beginPath();
+  ctx.arc(128, 128, 122, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  // Marcações das 12 horas
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 - Math.PI / 2;
+    const inner = i % 3 === 0 ? 92 : 102;
+    const outer = 114;
+    ctx.strokeStyle = i % 3 === 0 ? '#0f172a' : '#64748b';
+    ctx.lineWidth = i % 3 === 0 ? 5 : 2.5;
+    ctx.beginPath();
+    ctx.moveTo(128 + Math.cos(a) * inner, 128 + Math.sin(a) * inner);
+    ctx.lineTo(128 + Math.cos(a) * outer, 128 + Math.sin(a) * outer);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#1e293b';
+  ctx.font = 'bold 22px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('12', 128, 52);
+  ctx.fillText('3', 204, 128);
+  ctx.fillText('6', 128, 204);
+  ctx.fillText('9', 52, 128);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 function createWindowSkyTexture(isNight, isRainy) {
@@ -204,7 +223,6 @@ function createWindowSkyTexture(isNight, isRainy) {
     ctx.fill();
   }
 
-  // Nuvens
   ctx.fillStyle = isRainy
     ? (isNight ? 'rgba(51, 65, 85, 0.85)' : 'rgba(100, 116, 139, 0.72)')
     : 'rgba(255,255,255,0.78)';
@@ -219,7 +237,6 @@ function createWindowSkyTexture(isNight, isRainy) {
   drawCloud(112, 74, 0.9);
   if (isRainy) drawCloud(182, 46, 1.15);
 
-  // Colinas aconchegantes ao fundo
   ctx.fillStyle = isNight ? '#111827' : (isRainy ? '#475569' : '#65a30d');
   ctx.beginPath();
   ctx.moveTo(0, 192);
@@ -229,7 +246,9 @@ function createWindowSkyTexture(isNight, isRainy) {
   ctx.closePath();
   ctx.fill();
 
-  return new THREE.CanvasTexture(c);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 export class CozyRoomScene {
@@ -238,21 +257,33 @@ export class CozyRoomScene {
     this.isNight = false;
     this.isRaining = false;
     this.lampOn = true;
-    this.ecoMode = this.loadEcoPref();
+    this.quality = this.loadQualityPref();
+    this.ecoMode = this.quality === 'eco';
+    this.showFps = this.loadFpsPref();
     this.isPaused = false;
     this.rafId = null;
     this.lastTime = 0;
+
+    // Estado multi-cômodo (apenas 1 cômodo visível na GPU por vez)
+    this.activeRoom = 'bedroom'; // 'bedroom' | 'living-kitchen'
+    this.isTransitioningRoom = false;
+    this.coffeeFresh = false;
+    this.bedroomGroup = new THREE.Group();
+    this.bedroomBounds = { minX: -3.1, maxX: 3.1, minZ: -2.65, maxZ: 2.65 };
 
     // Estado salvo da câmera antes de sentar no PC
     this.standingPose = { pos: new THREE.Vector3(0, 1.54, -0.35), yaw: 0, pitch: -0.15 };
 
     // Estado Pomodoro (25 min foco / 5 min pausa)
     this.pomodoro = {
-      mode: 'focus', // 'focus' | 'break'
+      mode: 'focus',
       remaining: 25 * 60,
       running: false,
       intervalId: null
     };
+
+    // Contador FPS discreto
+    this.fpsTracker = { frames: 0, lastSample: performance.now(), value: 60 };
 
     this.interactables = [];
     this.colliders = [];
@@ -262,21 +293,27 @@ export class CozyRoomScene {
     this.rainTickAccum = 0;
     this.toastTimer = null;
 
+    // Referências Quarto Vivo
+    this.clockHands = null;
+    this.pcFanMesh = null;
+    this.speakerLedMat = null;
+
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 40);
     this.camera.position.copy(this.standingPose.pos);
 
     this.initRenderer();
+    this.pbr = new PBRTextureLibrary(this.renderer);
     this.initLights();
-    this.buildCozyRoom();
 
-    // Módulos integrados
-    this.monitorMode = 'deskos'; // 'deskos' | 'excel'
+    // Módulos integrados (inicializados antes dos cômodos para conectar TrophyShelf3D ao vivo)
+    this.monitorMode = 'deskos';
     this.audio = new CozyAudioManager();
     this.book = new ShortcutsBook(this.audio);
     this.challenges = new ChallengesManager(this.audio, {
       onEnterPc: () => this.enterPcMode(true, { target: 'excel' }),
-      onOpenDeskOS: () => this.enterPcMode(true, { target: 'deskos', openExplorer: true, folder: 'Desafios Extras' })
+      onOpenDeskOS: () => this.enterPcMode(true, { target: 'deskos', openExplorer: true, folder: 'Desafios Extras' }),
+      onAchievementsChanged: (ach) => this.trophyShelf?.syncFromAchievements(ach)
     });
     this.excel = new ExcelDesktopApp({
       audio: this.audio,
@@ -306,16 +343,39 @@ export class CozyRoomScene {
     this.excel.attachInputOverlay(this.input);
     this.deskos.attachInputOverlay(this.input);
 
+    // Estante de Troféus 3D + Certificado na parede
+    this.trophyShelf = new TrophyShelf3D({
+      pbr: this.pbr,
+      audio: this.audio,
+      challenges: this.challenges,
+      input: this.input
+    });
+
+    // Constrói Quarto PBR (em this.bedroomGroup) + Sala e Cozinha (isolada e oculta inicialmente)
+    this.buildCozyRoom();
+    this.scene.add(this.bedroomGroup);
+
+    this.livingKitchen = new LivingKitchenRoom({
+      pbr: this.pbr,
+      skyTextures: this.skyTextures,
+      rainTexture: this.rainTexture
+    });
+    this.scene.add(this.livingKitchen.group);
+
     this.controls = new FirstPersonControls3D({
       camera: this.camera,
       interactables: this.interactables,
       colliders: this.colliders,
+      bounds: this.bedroomBounds,
       onInteract: (id) => this.handleObjectInteract(id)
     });
 
     this.applyLightingAndWeather();
-    this.applyEcoMode(this.ecoMode, false);
+    this.applyQuality(this.quality, false);
+    this.applyFpsBadgeVisibility();
     this.updateMonitorFromExcel(this.excel.workbook, 'deskos');
+    this.updateWallClock();
+    this.updateSpeakerLed();
     this.redrawPomodoroClock();
     this.bindRoomHud();
     this.bindPomodoroUi();
@@ -330,13 +390,27 @@ export class CozyRoomScene {
       challenges: this.challenges,
       excel: this.excel,
       deskos: this.deskos,
-      input: this.input
+      input: this.input,
+      pbr: this.pbr,
+      trophyShelf: this.trophyShelf,
+      livingKitchen: this.livingKitchen
     };
   }
 
-  loadEcoPref() {
+  loadQualityPref() {
     try {
-      return localStorage.getItem(ECO_STORAGE_KEY) === '1';
+      const saved = localStorage.getItem(QUALITY_STORAGE_KEY);
+      if (saved && QUALITY_CONFIG[saved]) return saved;
+      if (localStorage.getItem(ECO_STORAGE_KEY) === '1') return 'eco';
+      return 'high';
+    } catch {
+      return 'high';
+    }
+  }
+
+  loadFpsPref() {
+    try {
+      return localStorage.getItem(FPS_STORAGE_KEY) === '1';
     } catch {
       return false;
     }
@@ -349,97 +423,138 @@ export class CozyRoomScene {
         antialias: true,
         powerPreference: 'high-performance'
       });
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.ecoMode ? 1 : 1.5));
+      const cfg = QUALITY_CONFIG[this.quality] || QUALITY_CONFIG.high;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxDpr));
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
-      this.renderer.shadowMap.enabled = !this.ecoMode;
+      this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = 1.08;
+      this.renderer.toneMappingExposure = cfg.exposure;
     } catch {
       this.renderer = null;
     }
   }
 
   initLights() {
-    this.hemiLight = new THREE.HemisphereLight(0xfff4e0, 0x5c4738, 0.9);
+    this.hemiLight = new THREE.HemisphereLight(0xfff4e0, 0x5c4738, 0.85);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe9c2, 1.2);
-    this.sunLight.position.set(1.6, 3.2, -4.5);
+    this.sunLight = new THREE.DirectionalLight(0xffe9c2, 1.15);
+    this.sunLight.position.set(1.6, 3.6, -4.5);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.camera.near = 0.5;
+    this.sunLight.shadow.camera.far = 16;
+    this.sunLight.shadow.camera.left = -5;
+    this.sunLight.shadow.camera.right = 5;
+    this.sunLight.shadow.camera.top = 5;
+    this.sunLight.shadow.camera.bottom = -5;
     this.scene.add(this.sunLight);
 
-    // Abajur quente sobre a escrivaninha
-    this.lampLight = new THREE.PointLight(0xffb454, 0.7, 5.8, 1.55);
+    // Luzes dedicadas do Quarto (ficam dentro de bedroomGroup para sumirem ao ir para a Sala)
+    this.lampLight = new THREE.PointLight(0xffb454, 0.78, 6.2, 1.5);
     this.lampLight.position.set(-0.98, 1.32, -2.35);
-    this.scene.add(this.lampLight);
+    this.bedroomGroup.add(this.lampLight);
 
-    // Brilho suave da tela do monitor
-    this.screenLight = new THREE.PointLight(0x86efac, 0.28, 2.3, 2);
-    this.screenLight.position.set(0, 1.18, -2.18);
-    this.scene.add(this.screenLight);
+    this.screenLight = new THREE.PointLight(0x86efac, 0.28, 2.5, 2);
+    this.screenLight.position.set(0.06, 1.18, -2.18);
+    this.bedroomGroup.add(this.screenLight);
+  }
+
+  registerBedroomInteractable(obj, id) {
+    obj.userData.interactId = id;
+    obj.traverse((child) => {
+      if (child.isMesh) {
+        child.userData.interactId = id;
+      }
+    });
+    this.interactables.push(obj);
+  }
+
+  addBedroomCollider(minX, maxX, minZ, maxZ) {
+    this.colliders.push({ minX, maxX, minZ, maxZ });
   }
 
   buildCozyRoom() {
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf4eadc, roughness: 0.92 });
-    const accentWallMat = new THREE.MeshStandardMaterial({ color: 0xe6d5c1, roughness: 0.9 });
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8b5e3c, roughness: 0.72 });
-    const lightWoodMat = new THREE.MeshStandardMaterial({ color: 0xb98b63, roughness: 0.68 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.62 });
+    const g = this.bedroomGroup;
+    const pbr = this.pbr;
 
-    // Chão de madeira com textura detalhada
+    const wallMat = pbr.makePlaster({ color: 0xf4eadc, repeat: [3.5, 1.8], roughness: 0.92 });
+    const accentWallMat = pbr.makePlaster({ color: 0xe6d5c1, repeat: [3.5, 1.8], roughness: 0.9 });
+    const woodMat = pbr.makeWood({ color: 0xa2744e, repeat: [1.5, 1.5], roughness: 0.62 });
+    const lightWoodMat = pbr.makeWood({ color: 0xc99c72, repeat: [2, 1], roughness: 0.56 });
+    const darkMetalMat = pbr.makeMetal({ color: 0x222c38, roughness: 0.34, metalness: 0.84 });
+    const silverMetalMat = pbr.makeMetal({ color: 0xd0d8e2, roughness: 0.26, metalness: 0.9 });
+
+    // Chão de madeira PBR 512x512 (Albedo + Normal + Roughness)
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(7.4, 6.4),
-      new THREE.MeshStandardMaterial({ map: createWoodFloorTexture(), roughness: 0.84 })
+      pbr.makeWood({ color: 0xead8c3, repeat: [4, 4], roughness: 0.68, normalScale: 0.85 })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
-    this.scene.add(floor);
+    g.add(floor);
 
     // Teto
     const ceiling = new THREE.Mesh(
       new THREE.PlaneGeometry(7.4, 6.4),
-      new THREE.MeshStandardMaterial({ color: 0xfdf8f0, roughness: 0.95 })
+      pbr.makePlaster({ color: 0xfdf8f0, repeat: [4, 3], roughness: 0.96 })
     );
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.y = 3.1;
-    this.scene.add(ceiling);
+    g.add(ceiling);
 
-    // 4 Paredes
+    // 4 Paredes em Reboco PBR
     const backWall = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 3.1), accentWallMat);
     backWall.position.set(0, 1.55, -3.2);
-    this.scene.add(backWall);
+    backWall.receiveShadow = true;
+    g.add(backWall);
 
     const frontWall = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 3.1), wallMat);
     frontWall.rotation.y = Math.PI;
     frontWall.position.set(0, 1.55, 3.2);
-    this.scene.add(frontWall);
+    frontWall.receiveShadow = true;
+    g.add(frontWall);
 
     const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 3.1), wallMat);
     leftWall.rotation.y = Math.PI / 2;
     leftWall.position.set(-3.7, 1.55, 0);
-    this.scene.add(leftWall);
+    leftWall.receiveShadow = true;
+    g.add(leftWall);
 
     const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 3.1), wallMat);
     rightWall.rotation.y = -Math.PI / 2;
     rightWall.position.set(3.7, 1.55, 0);
-    this.scene.add(rightWall);
+    rightWall.receiveShadow = true;
+    g.add(rightWall);
 
-    // Rodapés aconchegantes
-    const baseboardMat = new THREE.MeshStandardMaterial({ color: 0x6f4a2e, roughness: 0.8 });
+    // Rodapés de madeira PBR
+    const baseboardMat = pbr.makeWood({ color: 0x6f4a2e, repeat: [4, 1], roughness: 0.65 });
     const bbBack = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.1, 0.03), baseboardMat);
     bbBack.position.set(0, 0.05, -3.18);
-    this.scene.add(bbBack);
+    g.add(bbBack);
+    const bbFront = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.1, 0.03), baseboardMat);
+    bbFront.position.set(0, 0.05, 3.18);
+    g.add(bbFront);
 
-    // Tapete tramado geométrico
-    const rug = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 0.022, 2.5),
-      new THREE.MeshStandardMaterial({ map: createRugTexture(), roughness: 0.95 })
+    // Tapete de tecido tramado PBR com borda
+    const rugOuter = new THREE.Mesh(
+      new THREE.BoxGeometry(3.48, 0.018, 2.58),
+      pbr.makeFabric({ color: 0xc26d4e, repeat: [4, 3], roughness: 0.96 })
     );
-    rug.position.set(0, 0.011, -0.5);
-    rug.receiveShadow = true;
-    this.scene.add(rug);
+    rugOuter.position.set(0, 0.009, -0.5);
+    rugOuter.receiveShadow = true;
+    g.add(rugOuter);
+
+    const rugInner = new THREE.Mesh(
+      new THREE.BoxGeometry(3.04, 0.022, 2.16),
+      pbr.makeFabric({ color: 0xe6c7a8, repeat: [4, 3], roughness: 0.95 })
+    );
+    rugInner.position.set(0, 0.012, -0.5);
+    rugInner.receiveShadow = true;
+    g.add(rugInner);
 
     // =========================================================================
     // JANELA INTERATIVA (DIA/NOITE + CHUVA ANIMADA + FEIXE DE LUZ + POEIRA)
@@ -452,14 +567,28 @@ export class CozyRoomScene {
     };
 
     const windowGroup = new THREE.Group();
-    windowGroup.userData.interactId = 'window';
-
     this.windowPaneMat = new THREE.MeshBasicMaterial({ map: this.skyTextures.dayClear });
     const windowGlass = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 1.45), this.windowPaneMat);
     windowGlass.position.set(0, 1.88, -3.17);
     windowGroup.add(windowGlass);
 
-    // Camada animada de gotas de chuva no vidro
+    // Reflexo sutil do vidro da janela (PBR clearcoat)
+    const glassSheen = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.3, 1.45),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.12,
+        roughness: 0.08,
+        metalness: 0.1,
+        clearcoat: 1.0,
+        depthWrite: false
+      })
+    );
+    glassSheen.position.set(0, 1.88, -3.162);
+    windowGroup.add(glassSheen);
+
+    // Camada animada de gotas de chuva no vidro (compartilhada com Sala/Cozinha)
     this.rainCanvas = document.createElement('canvas');
     this.rainCanvas.width = 256;
     this.rainCanvas.height = 160;
@@ -473,7 +602,7 @@ export class CozyRoomScene {
     this.rainOverlayMesh.visible = false;
     windowGroup.add(this.rainOverlayMesh);
 
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 46; i++) {
       this.rainDrops.push({
         x: Math.random() * 256,
         y: Math.random() * 160,
@@ -482,7 +611,6 @@ export class CozyRoomScene {
       });
     }
 
-    // Moldura da janela
     const frameParts = [
       [2.44, 0.08, 0.08, 0, 2.62, -3.15],
       [2.44, 0.08, 0.08, 0, 1.14, -3.15],
@@ -494,11 +622,12 @@ export class CozyRoomScene {
     for (const [w, h, d, x, y, z] of frameParts) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), woodMat);
       m.position.set(x, y, z);
+      m.castShadow = true;
       windowGroup.add(m);
     }
 
-    this.scene.add(windowGroup);
-    this.interactables.push(windowGroup);
+    g.add(windowGroup);
+    this.registerBedroomInteractable(windowGroup, 'window');
 
     // Feixe de luz volumétrica entrando pela janela
     this.lightShaftMat = new THREE.MeshBasicMaterial({
@@ -513,98 +642,115 @@ export class CozyRoomScene {
     this.lightShaft = new THREE.Mesh(new THREE.PlaneGeometry(2.15, 2.6), this.lightShaftMat);
     this.lightShaft.position.set(0, 1.5, -2.25);
     this.lightShaft.rotation.x = -0.68;
-    this.scene.add(this.lightShaft);
+    g.add(this.lightShaft);
 
-    // Partículas de poeira iluminadas flutuando no feixe de luz
+    // Partículas de poeira iluminadas (32 para Ultra, 20 para Alto, 0 para Eco)
     const dustGeo = new THREE.SphereGeometry(0.011, 5, 5);
     const dustMat = new THREE.MeshBasicMaterial({ color: 0xfff7d6, transparent: true, opacity: 0.45 });
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 32; i++) {
       const mote = new THREE.Mesh(dustGeo, dustMat);
       mote.userData = {
-        baseX: (Math.random() - 0.5) * 2.1,
-        baseY: 1.05 + Math.random() * 1.25,
-        baseZ: -2.9 + Math.random() * 1.4,
+        baseX: (Math.random() - 0.5) * 2.2,
+        baseY: 1.0 + Math.random() * 1.35,
+        baseZ: -2.92 + Math.random() * 1.5,
         phase: Math.random() * Math.PI * 2,
-        speed: 0.35 + Math.random() * 0.45
+        speed: 0.32 + Math.random() * 0.48
       };
       mote.position.set(mote.userData.baseX, mote.userData.baseY, mote.userData.baseZ);
-      this.scene.add(mote);
+      g.add(mote);
       this.dustParticles.push(mote);
     }
 
-    // Cortinas suaves
-    const curtainMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.9 });
+    // Cortinas de tecido PBR + varão metálico
+    const curtainMat = pbr.makeFabric({ color: 0xfef3c7, repeat: [1, 3], roughness: 0.92 });
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 3.3, 10), darkMetalMat);
+    rod.rotation.z = Math.PI / 2;
+    rod.position.set(0, 2.75, -3.08);
+    g.add(rod);
     for (const side of [-1.42, 1.42]) {
-      const curtain = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.85, 0.08), curtainMat);
-      curtain.position.set(side, 1.82, -3.1);
-      this.scene.add(curtain);
+      const curtain = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.88, 0.09), curtainMat);
+      curtain.position.set(side, 1.82, -3.09);
+      curtain.castShadow = true;
+      g.add(curtain);
     }
 
-    // ESCRIVANINHA + CADEIRA
+    // =========================================================================
+    // ESCRIVANINHA PBR CHANFRADA + CADEIRA ERGONÔMICA
+    // =========================================================================
     const deskGroup = new THREE.Group();
-    const deskTop = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.08, 0.94), lightWoodMat);
+    const deskTop = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.075, 0.96), lightWoodMat);
     deskTop.position.set(0, 0.78, -2.42);
     deskTop.castShadow = true;
     deskTop.receiveShadow = true;
     deskGroup.add(deskTop);
 
+    // Friso frontal chanfrado da escrivaninha
+    const deskTrim = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.028, 0.03), woodMat);
+    deskTrim.position.set(0, 0.75, -1.945);
+    deskGroup.add(deskTrim);
+
+    // Desk Mat de tecido grafite PBR
     const deskMat = new THREE.Mesh(
-      new THREE.BoxGeometry(1.18, 0.012, 0.56),
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 })
+      new THREE.BoxGeometry(1.22, 0.012, 0.56),
+      pbr.makeFabric({ color: 0x334155, repeat: [3, 2], roughness: 0.88 })
     );
-    deskMat.position.set(0, 0.826, -2.32);
+    deskMat.position.set(0, 0.824, -2.32);
+    deskMat.receiveShadow = true;
     deskGroup.add(deskMat);
 
-    for (const [lx, lz] of [[-1.16, -2.8], [1.16, -2.8], [-1.16, -2.04], [1.16, -2.04]]) {
+    for (const [lx, lz] of [[-1.18, -2.8], [1.18, -2.8], [-1.18, -2.04], [1.18, -2.04]]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.76, 0.08), woodMat);
       leg.position.set(lx, 0.38, lz);
+      leg.castShadow = true;
       deskGroup.add(leg);
     }
-    this.scene.add(deskGroup);
-    this.colliders.push({ minX: -1.4, maxX: 1.4, minZ: -3.0, maxZ: -1.8 });
+    g.add(deskGroup);
+    this.addBedroomCollider(-1.42, 1.42, -3.0, -1.8);
 
-    // Cadeira aconchegante ao lado
+    // Cadeira aconchegante PBR
     const chairGroup = new THREE.Group();
-    const chairMat = new THREE.MeshStandardMaterial({ color: 0x3b6e5c, roughness: 0.85 });
+    const chairMat = pbr.makeFabric({ color: 0x3b6e5c, repeat: [2, 2], roughness: 0.88 });
     const seat = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 0.52), chairMat);
     seat.position.set(0.32, 0.46, -1.65);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.52, 0.08), chairMat);
-    back.position.set(0.32, 0.74, -1.42);
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.42, 8), darkMat);
+    seat.castShadow = true;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.54, 0.08), chairMat);
+    back.position.set(0.32, 0.75, -1.42);
+    back.castShadow = true;
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.42, 12), darkMetalMat);
     base.position.set(0.32, 0.22, -1.65);
-    chairGroup.add(seat, back, base);
+    const star = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.03, 5), darkMetalMat);
+    star.position.set(0.32, 0.03, -1.65);
+    chairGroup.add(seat, back, base, star);
     chairGroup.rotation.y = -0.35;
     chairGroup.position.set(0.58, 0, 0.16);
-    this.scene.add(chairGroup);
+    g.add(chairGroup);
 
     // =========================================================================
-    // OBJETOS INTERATIVOS DA ESCRIVANINHA (7 TOTAL)
+    // OBJETOS INTERATIVOS DA ESCRIVANINHA + QUARTO VIVO
     // =========================================================================
 
     // 1) ABAJUR DE MESA CLICÁVEL (interactId: 'lamp')
     const lampGroup = new THREE.Group();
-    lampGroup.userData.interactId = 'lamp';
-    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.08, 12), woodMat);
+    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.08, 16), woodMat);
     lampBase.position.set(-1.05, 0.86, -2.55);
-    const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.34, 8), darkMat);
+    const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.34, 12), silverMetalMat);
     lampStem.position.set(-1.05, 1.06, -2.55);
     this.lampShadeMat = new THREE.MeshStandardMaterial({
       color: 0xfde68a,
       emissive: 0xffa726,
       emissiveIntensity: 0.45,
-      roughness: 0.7
+      roughness: 0.65
     });
-    const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.24, 12, 1, true), this.lampShadeMat);
+    const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.24, 16, 1, true), this.lampShadeMat);
     lampShade.position.set(-1.05, 1.28, -2.55);
+    lampShade.castShadow = true;
     lampGroup.add(lampBase, lampStem, lampShade);
-    this.scene.add(lampGroup);
-    this.interactables.push(lampGroup);
+    g.add(lampGroup);
+    this.registerBedroomInteractable(lampGroup, 'lamp');
 
-    // 2) COMPUTADOR COM MONITOR 3D DINÂMICO (interactId: 'pc')
+    // 2) COMPUTADOR COM MONITOR 3D DINÂMICO + GABINETE COM LED & VENTOINHA (interactId: 'pc')
     const pcGroup = new THREE.Group();
-    pcGroup.userData.interactId = 'pc';
-
-    const monitorBody = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.47, 0.05), darkMat);
+    const monitorBody = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.48, 0.045), darkMetalMat);
     monitorBody.position.set(0.06, 1.16, -2.54);
     monitorBody.castShadow = true;
     pcGroup.add(monitorBody);
@@ -614,53 +760,86 @@ export class CozyRoomScene {
     this.monitorCanvas.height = 240;
     this.monitorCtx = this.monitorCanvas.getContext('2d');
     this.monitorTexture = new THREE.CanvasTexture(this.monitorCanvas);
+    this.monitorTexture.colorSpace = THREE.SRGBColorSpace;
 
     const screenMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.72, 0.41),
-      new THREE.MeshBasicMaterial({ map: this.monitorTexture })
+      new THREE.PlaneGeometry(0.73, 0.415),
+      new THREE.MeshStandardMaterial({
+        map: this.monitorTexture,
+        emissive: 0xffffff,
+        emissiveMap: this.monitorTexture,
+        emissiveIntensity: 0.36,
+        roughness: 0.14,
+        metalness: 0.12
+      })
     );
-    screenMesh.position.set(0.06, 1.16, -2.512);
+    screenMesh.position.set(0.06, 1.16, -2.515);
     pcGroup.add(screenMesh);
 
-    const standNeck = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.06), darkMat);
+    const standNeck = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.15, 0.05), silverMetalMat);
     standNeck.position.set(0.06, 0.9, -2.56);
-    const standFoot = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.025, 0.18), darkMat);
-    standFoot.position.set(0.06, 0.835, -2.52);
+    const standFoot = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.022, 0.18), silverMetalMat);
+    standFoot.position.set(0.06, 0.832, -2.52);
     pcGroup.add(standNeck, standFoot);
 
-    const kb3d = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.024, 0.16), darkMat);
+    const kb3d = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.024, 0.16), darkMetalMat);
     kb3d.position.set(0.0, 0.84, -2.25);
-    const mouse3d = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.028, 0.11), darkMat);
+    const mouse3d = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.028, 0.11), darkMetalMat);
     mouse3d.position.set(0.32, 0.84, -2.25);
     pcGroup.add(kb3d, mouse3d);
 
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.44, 0.42), darkMat);
-    tower.position.set(1.06, 1.04, -2.55);
-    const led = new THREE.Mesh(
-      new THREE.BoxGeometry(0.03, 0.015, 0.01),
-      new THREE.MeshBasicMaterial({ color: 0x22c55e })
+    // Gabinete PC moderno com lateral de vidro, LED verde e ventoinha giratória
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.44, 0.42), darkMetalMat);
+    tower.position.set(1.1, 1.04, -2.56);
+    tower.castShadow = true;
+    const ledStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.015, 0.36, 0.012),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.25 })
     );
-    led.position.set(1.06, 1.18, -2.338);
-    pcGroup.add(tower, led);
+    ledStrip.position.set(1.01, 1.04, -2.348);
 
-    this.scene.add(pcGroup);
-    this.interactables.push(pcGroup);
+    const glassSide = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.34, 0.34),
+      new THREE.MeshPhysicalMaterial({
+        color: 0x0f172a,
+        transparent: true,
+        opacity: 0.42,
+        roughness: 0.08,
+        clearcoat: 1.0
+      })
+    );
+    glassSide.rotation.y = -Math.PI / 2;
+    glassSide.position.set(0.988, 1.05, -2.56);
+
+    // Ventoinha giratória visível na frente do gabinete
+    this.pcFanMesh = new THREE.Group();
+    this.pcFanMesh.position.set(1.1, 0.98, -2.346);
+    const fanHub = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.01, 10), silverMetalMat);
+    fanHub.rotation.x = Math.PI / 2;
+    this.pcFanMesh.add(fanHub);
+    const bladeMat = new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x16a34a, emissiveIntensity: 0.55 });
+    for (let i = 0; i < 4; i++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.068, 0.006), bladeMat);
+      blade.rotation.z = (i * Math.PI) / 2;
+      this.pcFanMesh.add(blade);
+    }
+    pcGroup.add(tower, ledStrip, glassSide, this.pcFanMesh);
+
+    g.add(pcGroup);
+    this.registerBedroomInteractable(pcGroup, 'pc');
 
     // 3) RELÓGIO POMODORO DIGITAL 3D NA MESA (interactId: 'pomodoro')
     const pomoGroup = new THREE.Group();
-    pomoGroup.userData.interactId = 'pomodoro';
     pomoGroup.position.set(-0.56, 0.88, -2.52);
     pomoGroup.rotation.y = 0.24;
 
-    const pomoBody = new THREE.Mesh(
-      new THREE.BoxGeometry(0.24, 0.12, 0.09),
-      new THREE.MeshStandardMaterial({ color: 0x2c3442, roughness: 0.55 })
-    );
+    const pomoBody = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.09), darkMetalMat);
     this.pomoCanvas = document.createElement('canvas');
     this.pomoCanvas.width = 160;
     this.pomoCanvas.height = 80;
     this.pomoCtx = this.pomoCanvas.getContext('2d');
     this.pomoTexture = new THREE.CanvasTexture(this.pomoCanvas);
+    this.pomoTexture.colorSpace = THREE.SRGBColorSpace;
 
     const pomoScreen = new THREE.Mesh(
       new THREE.PlaneGeometry(0.2, 0.088),
@@ -668,37 +847,32 @@ export class CozyRoomScene {
     );
     pomoScreen.position.z = 0.047;
     const pomoBtn = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.022, 0.022, 0.018, 10),
-      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.5 })
+      new THREE.CylinderGeometry(0.022, 0.022, 0.018, 12),
+      pbr.makeCeramic({ color: 0xef4444, roughness: 0.28 })
     );
     pomoBtn.position.set(0, 0.068, 0);
     pomoGroup.add(pomoBody, pomoScreen, pomoBtn);
-    this.scene.add(pomoGroup);
-    this.interactables.push(pomoGroup);
+    g.add(pomoGroup);
+    this.registerBedroomInteractable(pomoGroup, 'pomodoro');
 
-    // 4) XÍCARA DE CAFÉ COM FUMACINHA ANIMADA (interactId: 'coffee')
+    // 4) XÍCARA DE CAFÉ EM CERÂMICA PBR BRILHANTE + FUMACINHA (interactId: 'coffee')
     const coffeeGroup = new THREE.Group();
-    coffeeGroup.userData.interactId = 'coffee';
     coffeeGroup.position.set(0.58, 0.82, -2.18);
 
     const saucer = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.1, 0.08, 0.018, 14),
-      new THREE.MeshStandardMaterial({ color: 0xfaf5ef, roughness: 0.4 })
+      new THREE.CylinderGeometry(0.1, 0.08, 0.018, 18),
+      pbr.makeCeramic({ color: 0xfaf5ef, roughness: 0.14 })
     );
     saucer.position.y = 0.009;
-    const mug = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.062, 0.055, 0.115, 14),
-      new THREE.MeshStandardMaterial({ color: 0xd97742, roughness: 0.45 })
-    );
+    const mugMat = pbr.makeCeramic({ color: 0xd97742, roughness: 0.16 });
+    const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.055, 0.115, 18), mugMat);
     mug.position.y = 0.072;
-    const handle = new THREE.Mesh(
-      new THREE.TorusGeometry(0.032, 0.01, 6, 12),
-      new THREE.MeshStandardMaterial({ color: 0xd97742, roughness: 0.45 })
-    );
+    mug.castShadow = true;
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.01, 8, 14), mugMat);
     handle.position.set(0.068, 0.075, 0);
     const espresso = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.054, 0.054, 0.008, 12),
-      new THREE.MeshStandardMaterial({ color: 0x3b1f10, roughness: 0.2 })
+      new THREE.CylinderGeometry(0.054, 0.054, 0.008, 14),
+      new THREE.MeshPhysicalMaterial({ color: 0x3b1f10, roughness: 0.08, clearcoat: 1.0 })
     );
     espresso.position.y = 0.126;
 
@@ -722,34 +896,32 @@ export class CozyRoomScene {
       this.steamParticles.push(puff);
     }
 
-    this.scene.add(coffeeGroup);
-    this.interactables.push(coffeeGroup);
+    g.add(coffeeGroup);
+    this.registerBedroomInteractable(coffeeGroup, 'coffee');
 
     // 5) CADERNO DE ATALHOS (interactId: 'notebook')
     const notebookGroup = new THREE.Group();
-    notebookGroup.userData.interactId = 'notebook';
     notebookGroup.position.set(-0.68, 0.835, -2.18);
     notebookGroup.rotation.y = 0.18;
 
     const nbCover = new THREE.Mesh(
       new THREE.BoxGeometry(0.38, 0.022, 0.28),
-      new THREE.MeshStandardMaterial({ color: 0x217346, roughness: 0.7 })
+      pbr.makeFabric({ color: 0x217346, repeat: [1, 1], roughness: 0.72 })
     );
     const nbPages = new THREE.Mesh(
       new THREE.BoxGeometry(0.35, 0.028, 0.25),
       new THREE.MeshStandardMaterial({ color: 0xfffbeb, roughness: 0.9 })
     );
     nbPages.position.y = 0.008;
-    const nbSpine = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.26, 8), darkMat);
+    const nbSpine = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.26, 8), darkMetalMat);
     nbSpine.rotation.x = Math.PI / 2;
     nbSpine.position.y = 0.022;
     notebookGroup.add(nbCover, nbPages, nbSpine);
-    this.scene.add(notebookGroup);
-    this.interactables.push(notebookGroup);
+    g.add(notebookGroup);
+    this.registerBedroomInteractable(notebookGroup, 'notebook');
 
     // 6) BLOQUINHO DE DESAFIOS (interactId: 'challenges')
     const notepadGroup = new THREE.Group();
-    notepadGroup.userData.interactId = 'challenges';
     notepadGroup.position.set(0.86, 0.836, -2.14);
     notepadGroup.rotation.y = -0.22;
 
@@ -770,91 +942,314 @@ export class CozyRoomScene {
     pencil.rotation.y = 0.45;
     pencil.position.set(0.02, 0.024, 0.02);
     notepadGroup.add(padBase, padHeader, pencil);
-    this.scene.add(notepadGroup);
-    this.interactables.push(notepadGroup);
+    g.add(notepadGroup);
+    this.registerBedroomInteractable(notepadGroup, 'challenges');
+
+    // 7) CAIXA DE SOM BLUETOOTH NA MESA — QUARTO VIVO (interactId: 'speaker')
+    const speakerGroup = new THREE.Group();
+    speakerGroup.position.set(0.76, 0.82, -2.56);
+    speakerGroup.rotation.y = -0.32;
+
+    const spkBody = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.11, 0.095), darkMetalMat);
+    spkBody.position.y = 0.055;
+    spkBody.castShadow = true;
+    const spkGrille = new THREE.Mesh(
+      new THREE.BoxGeometry(0.19, 0.08, 0.01),
+      pbr.makeFabric({ color: 0x475569, repeat: [2, 1], roughness: 0.85 })
+    );
+    spkGrille.position.set(0, 0.055, 0.048);
+    this.speakerLedMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x22c55e,
+      emissiveIntensity: 1.1
+    });
+    const spkLed = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 8), this.speakerLedMat);
+    spkLed.position.set(0.08, 0.092, 0.05);
+    const spkHit = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.18, 0.16),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    spkHit.position.y = 0.07;
+    speakerGroup.add(spkBody, spkGrille, spkLed, spkHit);
+    g.add(speakerGroup);
+    this.registerBedroomInteractable(speakerGroup, 'speaker');
+
+    // 8) SUPORTE COM FONE DE OUVIDO + LIVROS EMPILHADOS (QUARTO VIVO DECORATIVO)
+    const hpGroup = new THREE.Group();
+    hpGroup.position.set(-0.34, 0.82, -2.6);
+    const hpBase = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.014, 14), silverMetalMat);
+    hpBase.position.y = 0.007;
+    const hpStem = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.24, 10), silverMetalMat);
+    hpStem.position.y = 0.13;
+    const hpBand = new THREE.Mesh(
+      new THREE.TorusGeometry(0.075, 0.012, 8, 16, Math.PI),
+      pbr.makeFabric({ color: 0x1e293b, roughness: 0.8 })
+    );
+    hpBand.position.set(0, 0.21, 0);
+    for (const sx of [-0.074, 0.074]) {
+      const cup = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.036, 0.026, 12),
+        pbr.makeMetal({ color: 0x217346, roughness: 0.32, metalness: 0.72 })
+      );
+      cup.rotation.z = Math.PI / 2;
+      cup.position.set(sx, 0.18, 0);
+      hpGroup.add(cup);
+    }
+    hpGroup.add(hpBase, hpStem, hpBand);
+    g.add(hpGroup);
+
+    // Pilha de livros de estudo no canto esquerdo da mesa
+    const deskBooks = [
+      { y: 0.834, col: 0x1e40af, rot: 0.08 },
+      { y: 0.864, col: 0x217346, rot: -0.05 },
+      { y: 0.892, col: 0xd97706, rot: 0.14 }
+    ];
+    for (const bk of deskBooks) {
+      const bm = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.028, 0.17),
+        pbr.makeFabric({ color: bk.col, repeat: [1, 1], roughness: 0.76 })
+      );
+      bm.position.set(-1.08, bk.y, -2.14);
+      bm.rotation.y = bk.rot;
+      bm.castShadow = true;
+      g.add(bm);
+    }
+
+    // 9) RELÓGIO DE PAREDE 3D FUNCIONAL (HORA REAL DO DISPOSITIVO)
+    const clockGroup = new THREE.Group();
+    clockGroup.position.set(-2.15, 2.02, -3.17);
+    const clockBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.04, 24), woodMat);
+    clockBezel.rotation.x = Math.PI / 2;
+    clockBezel.castShadow = true;
+    const clockFace = new THREE.Mesh(
+      new THREE.CircleGeometry(0.25, 24),
+      new THREE.MeshStandardMaterial({ map: createWallClockFaceTexture(), roughness: 0.45 })
+    );
+    clockFace.position.z = 0.022;
+
+    const makeHand = (len, width, color, zOff) => {
+      const pivot = new THREE.Group();
+      pivot.position.z = zOff;
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(width, len, 0.008),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.4 })
+      );
+      bar.position.y = len / 2 - 0.02;
+      pivot.add(bar);
+      return pivot;
+    };
+    const hHand = makeHand(0.13, 0.016, 0x0f172a, 0.028);
+    const mHand = makeHand(0.19, 0.011, 0x1e293b, 0.032);
+    const sHand = makeHand(0.21, 0.005, 0xef4444, 0.036);
+    const pin = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 10), darkMetalMat);
+    pin.position.z = 0.038;
+
+    clockGroup.add(clockBezel, clockFace, hHand, mHand, sHand, pin);
+    g.add(clockGroup);
+    this.clockHands = { hour: hHand, minute: mHand, second: sHand };
 
     // =========================================================================
-    // MOBÍLIA ACONCHEGANTE DO QUARTO (CAMA, ESTANTE, PLANTA, PÔSTERES)
+    // CAMA PBR + ESTANTE DE TROFÉUS 3D + PÔSTERES 512×640 + PORTA PARA SALA
     // =========================================================================
     const bedGroup = new THREE.Group();
     const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.34, 2.25), woodMat);
     bedFrame.position.set(-2.82, 0.17, 0.6);
-    const headboard = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.92, 1.55), woodMat);
+    bedFrame.castShadow = true;
+    bedFrame.receiveShadow = true;
+    const headboard = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.96, 1.55), woodMat);
     headboard.rotation.y = Math.PI / 2;
     headboard.position.set(-2.82, 0.56, -0.5);
+    headboard.castShadow = true;
+
     const mattress = new THREE.Mesh(
       new THREE.BoxGeometry(1.46, 0.22, 2.15),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 })
+      pbr.makeFabric({ color: 0xf8fafc, repeat: [2, 3], roughness: 0.92 })
     );
     mattress.position.set(-2.82, 0.43, 0.6);
     const duvet = new THREE.Mesh(
       new THREE.BoxGeometry(1.5, 0.24, 1.48),
-      new THREE.MeshStandardMaterial({ color: 0x4f7d68, roughness: 0.92 })
+      pbr.makeFabric({ color: 0x4f7d68, repeat: [2, 2], roughness: 0.92 })
     );
     duvet.position.set(-2.82, 0.44, 0.94);
+    duvet.castShadow = true;
     const blanket = new THREE.Mesh(
       new THREE.BoxGeometry(1.52, 0.25, 0.38),
-      new THREE.MeshStandardMaterial({ color: 0xe6a145, roughness: 0.92 })
+      pbr.makeFabric({ color: 0xe6a145, repeat: [2, 1], roughness: 0.9 })
     );
     blanket.position.set(-2.82, 0.45, 1.44);
     const pillow1 = new THREE.Mesh(
       new THREE.BoxGeometry(0.56, 0.14, 0.34),
-      new THREE.MeshStandardMaterial({ color: 0xfff8eb, roughness: 0.95 })
+      pbr.makeFabric({ color: 0xfff8eb, repeat: [1, 1], roughness: 0.95 })
     );
     pillow1.position.set(-3.12, 0.6, -0.18);
     const pillow2 = pillow1.clone();
     pillow2.position.x = -2.5;
     bedGroup.add(bedFrame, headboard, mattress, duvet, blanket, pillow1, pillow2);
-    this.scene.add(bedGroup);
-    this.colliders.push({ minX: -3.7, maxX: -1.9, minZ: -0.65, maxZ: 1.85 });
+    g.add(bedGroup);
+    this.addBedroomCollider(-3.7, -1.9, -0.65, 1.85);
 
-    // Estante com livros + planta
-    const shelfGroup = new THREE.Group();
-    const shelfBody = new THREE.Mesh(new THREE.BoxGeometry(0.46, 2.0, 1.35), woodMat);
-    shelfBody.position.set(3.42, 1.0, 0.2);
-    shelfGroup.add(shelfBody);
-
-    const bookColors = [0xef4444, 0x3b82f6, 0x22c55e, 0xf59e0b, 0x8b5cf6, 0x14b8a6, 0xf97316];
-    for (let row = 0; row < 4; row++) {
-      const shelfY = 0.42 + row * 0.44;
-      for (let b = 0; b < 6; b++) {
-        const bh = 0.22 + ((b + row) % 3) * 0.04;
-        const book = new THREE.Mesh(
-          new THREE.BoxGeometry(0.24, bh, 0.08),
-          new THREE.MeshStandardMaterial({ color: bookColors[(b + row * 2) % bookColors.length], roughness: 0.8 })
-        );
-        book.position.set(3.26, shelfY + bh / 2, -0.32 + b * 0.14);
-        shelfGroup.add(book);
-      }
-    }
-    const pot = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.08, 0.16, 10),
-      new THREE.MeshStandardMaterial({ color: 0xc26d48, roughness: 0.8 })
+    // ESTANTE DE TROFÉUS 3D + QUADRO DE CERTIFICADO NA PAREDE DIREITA
+    this.trophyShelf.buildIntoGroup(
+      g,
+      (obj, id) => this.registerBedroomInteractable(obj, id),
+      (minX, maxX, minZ, maxZ) => this.addBedroomCollider(minX, maxX, minZ, maxZ)
     );
-    pot.position.set(3.4, 2.08, 0.45);
-    const leaves = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.18, 0),
-      new THREE.MeshStandardMaterial({ color: 0x2f855a, roughness: 0.85 })
-    );
-    leaves.position.set(3.4, 2.28, 0.45);
-    shelfGroup.add(pot, leaves);
-    this.scene.add(shelfGroup);
-    this.colliders.push({ minX: 2.95, maxX: 3.7, minZ: -0.6, maxZ: 1.0 });
 
-    // Pôsteres
+    // Pôsteres nítidos 512×640 com moldura
     const poster1 = new THREE.Mesh(
-      new THREE.BoxGeometry(0.03, 0.92, 0.68),
-      new THREE.MeshStandardMaterial({ map: createPosterTexture('#fef3c7', '#f59e0b', 'COZY STUDY', 'LO-FI BEATS') })
+      new THREE.BoxGeometry(0.03, 0.94, 0.72),
+      new THREE.MeshStandardMaterial({
+        map: createPosterTexture('#fef3c7', '#f59e0b', 'COZY STUDY', 'LO-FI BEATS', ['Foco · Café · Excel']),
+        roughness: 0.55
+      })
     );
     poster1.position.set(-3.68, 1.85, 0.55);
-    this.scene.add(poster1);
+    g.add(poster1);
 
     const poster2 = new THREE.Mesh(
-      new THREE.BoxGeometry(0.68, 0.86, 0.03),
-      new THREE.MeshStandardMaterial({ map: createPosterTexture('#e2f2e9', '#217346', 'EXCEL PRO', '=SOMA(A1:A10)') })
+      new THREE.BoxGeometry(0.72, 0.92, 0.03),
+      new THREE.MeshStandardMaterial({
+        map: createPosterTexture('#e2f2e9', '#217346', 'EXCEL PRO', '=PROCV(...;FALSO)', ['CTRL+B Salvar · F4 ($)']),
+        roughness: 0.55
+      })
     );
     poster2.position.set(2.35, 1.9, -3.17);
-    this.scene.add(poster2);
+    g.add(poster2);
+
+    // PORTA INTERATIVA PARA SALA DE ESTAR & COZINHA (PAREDE FRONTAL Z = 3.16)
+    this.buildBedroomDoor(g);
+  }
+
+  buildBedroomDoor(parentGroup) {
+    const doorGroup = new THREE.Group();
+    doorGroup.position.set(0, 0, 3.16);
+    doorGroup.rotation.y = Math.PI;
+
+    const woodDoor = this.pbr.makeWood({ color: 0x8b5e3c, repeat: [1, 2], roughness: 0.58 });
+    const frameMat = this.pbr.makeWood({ color: 0x5c3a21, repeat: [1, 2], roughness: 0.65 });
+    const handleMat = this.pbr.makeMetal({ color: 0xe2c06b, roughness: 0.24, metalness: 0.92 });
+
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.02, 2.18, 0.06), woodDoor);
+    leaf.position.y = 1.09;
+    leaf.castShadow = true;
+    doorGroup.add(leaf);
+
+    const topF = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.08, 0.1), frameMat);
+    topF.position.y = 2.22;
+    doorGroup.add(topF);
+    for (const sx of [-0.54, 0.54]) {
+      const sideF = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.22, 0.1), frameMat);
+      sideF.position.set(sx, 1.11, 0);
+      doorGroup.add(sideF);
+    }
+
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 12), handleMat);
+    knob.position.set(0.38, 1.04, 0.06);
+    doorGroup.add(knob);
+
+    // Plaquinha "SALA & COZINHA →"
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 256;
+    signCanvas.height = 64;
+    const sctx = signCanvas.getContext('2d');
+    sctx.fillStyle = '#1e293b';
+    sctx.fillRect(0, 0, 256, 64);
+    sctx.strokeStyle = '#fbbf24';
+    sctx.lineWidth = 4;
+    sctx.strokeRect(4, 4, 248, 56);
+    sctx.fillStyle = '#fef3c7';
+    sctx.font = 'bold 20px sans-serif';
+    sctx.textAlign = 'center';
+    sctx.fillText('SALA & COZINHA →', 128, 40);
+    const signTex = new THREE.CanvasTexture(signCanvas);
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.52, 0.13),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.4 })
+    );
+    sign.position.set(0, 1.56, 0.036);
+    doorGroup.add(sign);
+
+    parentGroup.add(doorGroup);
+    this.registerBedroomInteractable(doorGroup, 'door_to_living');
+  }
+
+  /* ========================================================================
+     TRANSIÇÃO SEGURA ENTRE CÔMODOS (QUARTO <-> SALA & COZINHA)
+     Mantém estritamente 1 cômodo visível na GPU e isola colisões AABB
+     ======================================================================== */
+  transitionToRoom(targetRoom) {
+    if (this.isTransitioningRoom || targetRoom === this.activeRoom) return;
+    this.isTransitioningRoom = true;
+    this.audio.playDoorTransition();
+    this.controls.setEnabled(false);
+
+    const fadeEl = document.getElementById('room-fade-overlay');
+    fadeEl?.classList.add('visible');
+
+    setTimeout(() => {
+      const toLiving = targetRoom === 'living-kitchen';
+      this.bedroomGroup.visible = !toLiving;
+      this.livingKitchen.group.visible = toLiving;
+      this.activeRoom = targetRoom;
+
+      if (toLiving) {
+        this.controls.setRoomData({
+          interactables: this.livingKitchen.interactables,
+          colliders: this.livingKitchen.colliders,
+          bounds: this.livingKitchen.bounds
+        });
+        this.controls.setPose(this.livingKitchen.spawnPose);
+      } else {
+        this.controls.setRoomData({
+          interactables: this.interactables,
+          colliders: this.colliders,
+          bounds: this.bedroomBounds
+        });
+        this.controls.setPose({ pos: { x: 0, y: 1.54, z: 2.22 }, yaw: 0, pitch: -0.12 });
+      }
+
+      const badge = document.getElementById('room-name-badge');
+      if (badge) {
+        badge.textContent = toLiving ? '🛋️ Sala & Cozinha' : '🏠 Quarto';
+      }
+
+      this.applyLightingAndWeather();
+
+      setTimeout(() => {
+        fadeEl?.classList.remove('visible');
+        this.controls.setEnabled(true);
+        this.isTransitioningRoom = false;
+        this.showRoomToast(
+          toLiving
+            ? '🛋️ Bem-vindo à Sala e Cozinha! Passe um café na bancada ou veja a TV.'
+            : '🏠 De volta ao Quarto de Estudos!'
+        );
+      }, 175);
+    }, 185);
+  }
+
+  /* ========================================================================
+     RELÓGIO DE PAREDE 3D & LED DA CAIXA DE SOM (QUARTO VIVO)
+     ======================================================================== */
+  updateWallClock() {
+    if (!this.clockHands) return;
+    const now = new Date();
+    const sec = now.getSeconds();
+    const min = now.getMinutes() + sec / 60;
+    const hr = (now.getHours() % 12) + min / 60;
+
+    this.clockHands.second.rotation.z = -(sec / 60) * Math.PI * 2;
+    this.clockHands.minute.rotation.z = -(min / 60) * Math.PI * 2;
+    this.clockHands.hour.rotation.z = -(hr / 12) * Math.PI * 2;
+  }
+
+  updateSpeakerLed() {
+    if (!this.speakerLedMat) return;
+    const playing = !this.audio.bgmUserPaused;
+    this.speakerLedMat.color.setHex(playing ? 0x22c55e : 0xf59e0b);
+    this.speakerLedMat.emissive.setHex(playing ? 0x22c55e : 0xf59e0b);
+    this.speakerLedMat.emissiveIntensity = playing ? 1.2 : 0.35;
   }
 
   /* ========================================================================
@@ -865,7 +1260,6 @@ export class CozyRoomScene {
     if (!ctx) return;
 
     if (mode === 'deskos' || !workbook) {
-      // Espelha a Área de Trabalho do DeskOS ao vivo no monitor 3D!
       const grad = ctx.createLinearGradient(0, 0, 384, 240);
       grad.addColorStop(0, '#1e3a5f');
       grad.addColorStop(0.55, '#2b5876');
@@ -873,13 +1267,11 @@ export class CozyRoomScene {
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, 384, 240);
 
-      // Sol/brilho suave no papel de parede
       ctx.fillStyle = 'rgba(253, 230, 138, 0.22)';
       ctx.beginPath();
       ctx.arc(308, 72, 46, 0, Math.PI * 2);
       ctx.fill();
 
-      // Ícone 1: Excel
       ctx.fillStyle = '#217346';
       ctx.fillRect(22, 22, 34, 34);
       ctx.fillStyle = '#ffffff';
@@ -888,7 +1280,6 @@ export class CozyRoomScene {
       ctx.font = 'bold 10px sans-serif';
       ctx.fillText('Excel', 25, 68);
 
-      // Ícone 2: Meus Arquivos
       ctx.fillStyle = '#f59e0b';
       ctx.fillRect(22, 86, 34, 28);
       ctx.fillStyle = '#fbbf24';
@@ -897,14 +1288,12 @@ export class CozyRoomScene {
       ctx.font = 'bold 9px sans-serif';
       ctx.fillText('Arquivos', 19, 126);
 
-      // Logo discreto DeskOS
       ctx.fillStyle = 'rgba(255,255,255,0.65)';
       ctx.font = 'bold 14px sans-serif';
       ctx.fillText('DeskOS', 164, 120);
       ctx.font = '10px sans-serif';
       ctx.fillText('Ambiente de Estudos Excel PT-BR', 112, 138);
 
-      // Barra de tarefas inferior
       ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
       ctx.fillRect(0, 212, 384, 28);
       ctx.fillStyle = '#22c55e';
@@ -924,7 +1313,6 @@ export class CozyRoomScene {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, 384, 240);
 
-    // Barra verde superior
     ctx.fillStyle = '#217346';
     ctx.fillRect(0, 0, 384, 28);
     ctx.fillStyle = '#ffffff';
@@ -932,7 +1320,6 @@ export class CozyRoomScene {
     const title = workbook ? `${workbook.name}.xlsx — Excel` : 'Excel — Sem pasta aberta';
     ctx.fillText(title.slice(0, 44), 10, 18);
 
-    // Ribbon
     ctx.fillStyle = '#f3f3f3';
     ctx.fillRect(0, 28, 384, 22);
     ctx.fillStyle = '#d4d4d4';
@@ -946,7 +1333,6 @@ export class CozyRoomScene {
       ctx.font = 'bold 13px sans-serif';
       ctx.fillText('Nenhuma pasta aberta', 112, 140);
     } else if (sheet.type === 'chart') {
-      // Mini prévia de gráfico (Colunas, Linhas ou Pizza) no monitor 3D!
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(0, 51, 384, 170);
       ctx.fillStyle = '#0f172a';
@@ -1042,7 +1428,6 @@ export class CozyRoomScene {
       }
     }
 
-    // Barra inferior com nome da aba ativa
     ctx.fillStyle = '#217346';
     ctx.fillRect(0, 220, 384, 20);
     ctx.fillStyle = '#ffffff';
@@ -1053,7 +1438,7 @@ export class CozyRoomScene {
   }
 
   /* ========================================================================
-     ILUMINAÇÃO DIA/NOITE, CLIMA (CHUVA), ABAJUR E MODO ECONÔMICO
+     ILUMINAÇÃO DIA/NOITE + PMREMGenerator + CLIMA + QUALIDADE (ECO/ALTO/ULTRA)
      ======================================================================== */
   applyLightingAndWeather() {
     const key = this.isNight
@@ -1064,31 +1449,40 @@ export class CozyRoomScene {
     this.windowPaneMat.needsUpdate = true;
     this.rainOverlayMesh.visible = this.isRaining;
 
+    // Ambiente PBR reflexivo via PMREMGenerator sincronizado com Dia / Noite
+    const envTex = this.pbr.getEnvMap(this.isNight);
+    if (envTex) this.scene.environment = envTex;
+
+    const ultraBoost = this.quality === 'ultra' ? 1.25 : 1.0;
+
     if (this.isNight) {
       this.scene.background = new THREE.Color(this.isRaining ? 0x0a1020 : 0x0f172a);
       this.hemiLight.color.setHex(0x64748b);
       this.hemiLight.groundColor.setHex(0x1e293b);
       this.hemiLight.intensity = this.isRaining ? 0.36 : 0.48;
       this.sunLight.color.setHex(0x93c5fd);
-      this.sunLight.intensity = this.isRaining ? 0.14 : 0.32;
-      this.screenLight.intensity = 0.72;
+      this.sunLight.intensity = this.isRaining ? 0.14 : 0.34;
+      this.screenLight.intensity = 0.78;
       this.lightShaftMat.color.setHex(0x93c5fd);
-      this.lightShaftMat.opacity = this.isRaining ? 0.08 : 0.22;
+      this.lightShaftMat.opacity = (this.isRaining ? 0.08 : 0.22) * ultraBoost;
     } else {
       this.scene.background = new THREE.Color(this.isRaining ? 0x94a3b8 : 0xdbeafe);
       this.hemiLight.color.setHex(this.isRaining ? 0xcbd5e1 : 0xfff4e0);
       this.hemiLight.groundColor.setHex(0x6b4f3a);
-      this.hemiLight.intensity = this.isRaining ? 0.68 : 0.94;
+      this.hemiLight.intensity = this.isRaining ? 0.66 : 0.88;
       this.sunLight.color.setHex(this.isRaining ? 0xcbd5e1 : 0xffe6b3);
-      this.sunLight.intensity = this.isRaining ? 0.45 : 1.25;
+      this.sunLight.intensity = this.isRaining ? 0.45 : 1.22;
       this.screenLight.intensity = 0.24;
       this.lightShaftMat.color.setHex(0xffe8a3);
-      this.lightShaftMat.opacity = this.isRaining ? 0.06 : 0.46;
+      this.lightShaftMat.opacity = (this.isRaining ? 0.06 : 0.46) * ultraBoost;
     }
 
     // Abajur independente
-    this.lampLight.intensity = this.lampOn ? (this.isNight ? 2.15 : 0.85) : 0;
+    this.lampLight.intensity = this.lampOn ? (this.isNight ? 2.15 : 0.88) : 0;
     this.lampShadeMat.emissiveIntensity = this.lampOn ? (this.isNight ? 1.25 : 0.55) : 0.04;
+
+    // Sincroniza Sala + Cozinha com o mesmo ciclo Dia/Noite e Chuva
+    this.livingKitchen?.applyLightingAndWeather({ isNight: this.isNight, isRaining: this.isRaining });
 
     // Atualiza HUD
     const dnIcon = document.getElementById('day-night-icon');
@@ -1102,36 +1496,78 @@ export class CozyRoomScene {
     if (wLbl) wLbl.textContent = this.isRaining ? 'Chuva' : 'Limpo';
   }
 
-  applyEcoMode(enabled, showToast = true) {
-    this.ecoMode = Boolean(enabled);
+  applyQuality(mode, showToast = true) {
+    const valid = QUALITY_CONFIG[mode] ? mode : 'high';
+    this.quality = valid;
+    this.ecoMode = valid === 'eco';
+    const cfg = QUALITY_CONFIG[valid];
+
     try {
+      localStorage.setItem(QUALITY_STORAGE_KEY, valid);
       localStorage.setItem(ECO_STORAGE_KEY, this.ecoMode ? '1' : '0');
     } catch {
       // ignora
     }
 
     if (this.renderer) {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.ecoMode ? 1 : 1.5));
-      this.renderer.shadowMap.enabled = !this.ecoMode;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxDpr));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.toneMappingExposure = cfg.exposure;
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     }
-    this.lightShaft.visible = !this.ecoMode;
-    for (const m of this.dustParticles) m.visible = !this.ecoMode;
 
-    const btn = document.getElementById('btn-eco-mode');
-    const icon = document.getElementById('eco-icon');
-    const lbl = document.getElementById('eco-label');
-    btn?.setAttribute('aria-pressed', String(this.ecoMode));
-    if (icon) icon.textContent = this.ecoMode ? '🔋' : '⚡';
-    if (lbl) lbl.textContent = this.ecoMode ? 'Eco' : 'Alta';
+    if (this.sunLight?.shadow) {
+      if (this.sunLight.shadow.mapSize.x !== cfg.shadowSize) {
+        this.sunLight.shadow.mapSize.set(cfg.shadowSize, cfg.shadowSize);
+        if (this.sunLight.shadow.map) {
+          this.sunLight.shadow.map.dispose();
+          this.sunLight.shadow.map = null;
+        }
+      }
+    }
+
+    this.pbr?.setAnisotropy(cfg.anisotropy);
+    if (this.lightShaft) this.lightShaft.visible = cfg.lightShaft;
+    this.dustParticles.forEach((m, idx) => {
+      m.visible = idx < cfg.dustCount;
+    });
+
+    this.applyLightingAndWeather();
+
+    const btn = document.getElementById('btn-quality-mode');
+    const icon = document.getElementById('quality-icon');
+    const lbl = document.getElementById('quality-label');
+    btn?.setAttribute('data-quality', valid);
+    if (icon) icon.textContent = cfg.icon;
+    if (lbl) lbl.textContent = cfg.label;
 
     if (showToast) {
-      this.showRoomToast(
-        this.ecoMode
-          ? 'Modo Econômico ativado · Menos bateria e mais FPS 🔋'
-          : 'Qualidade Alta ativada · Sombras e luz volumétrica ⚡'
-      );
+      this.showRoomToast(cfg.toast);
     }
+  }
+
+  cycleQuality() {
+    const order = ['eco', 'high', 'ultra'];
+    const next = order[(order.indexOf(this.quality) + 1) % order.length];
+    this.applyQuality(next, true);
+  }
+
+  toggleFpsCounter() {
+    this.showFps = !this.showFps;
+    try {
+      localStorage.setItem(FPS_STORAGE_KEY, this.showFps ? '1' : '0');
+    } catch {
+      // ignora
+    }
+    this.applyFpsBadgeVisibility();
+    this.showRoomToast(this.showFps ? 'Contador de FPS ativado 📊' : 'Contador de FPS oculto');
+  }
+
+  applyFpsBadgeVisibility() {
+    const badge = document.getElementById('fps-badge');
+    const btn = document.getElementById('btn-fps-toggle');
+    badge?.classList.toggle('hidden', !this.showFps);
+    btn?.setAttribute('aria-pressed', String(this.showFps));
   }
 
   /* ========================================================================
@@ -1146,7 +1582,6 @@ export class CozyRoomScene {
   redrawPomodoroClock() {
     const str = this.formatTime(this.pomodoro.remaining);
 
-    // Atualiza texto 3D no relógio da mesa
     const ctx = this.pomoCtx;
     if (ctx) {
       ctx.fillStyle = '#0f172a';
@@ -1166,7 +1601,6 @@ export class CozyRoomScene {
       this.pomoTexture.needsUpdate = true;
     }
 
-    // Atualiza HUD do Quarto 3D, Barra do Excel, DeskOS e Popover
     const roomEl = document.getElementById('room-pomo-time');
     const pcEl = document.getElementById('pc-pomo-time');
     const deskosEl = document.getElementById('deskos-pomo-time');
@@ -1304,9 +1738,14 @@ export class CozyRoomScene {
       );
     });
 
-    document.getElementById('btn-eco-mode')?.addEventListener('click', () => {
+    document.getElementById('btn-quality-mode')?.addEventListener('click', () => {
       this.audio.playClick();
-      this.applyEcoMode(!this.ecoMode, true);
+      this.cycleQuality();
+    });
+
+    document.getElementById('btn-fps-toggle')?.addEventListener('click', () => {
+      this.audio.playClick();
+      this.toggleFpsCounter();
     });
   }
 
@@ -1323,12 +1762,15 @@ export class CozyRoomScene {
   handleObjectInteract(id) {
     if (id === 'pc') {
       this.audio.playClick();
-      // Interagir com o computador no quarto 3D agora abre sempre o DeskOS!
       this.enterPcMode(false, { target: 'deskos' });
     } else if (id === 'coffee') {
       this.audio.playCoffeeSip();
       this.controls.triggerSipAnimation();
-      this.showRoomToast('Ahhh... café quentinho! Pronto para as planilhas ☕');
+      this.showRoomToast(
+        this.coffeeFresh
+          ? '☕ Mmm... café fresquinho recém-passado na cozinha! Energia total!'
+          : 'Ahhh... café quentinho! Pronto para as planilhas ☕'
+      );
     } else if (id === 'notebook') {
       this.book.open();
     } else if (id === 'challenges') {
@@ -1338,7 +1780,7 @@ export class CozyRoomScene {
       this.lampOn = !this.lampOn;
       this.applyLightingAndWeather();
       this.showRoomToast(this.lampOn ? 'Abajur ligado 💡' : 'Abajur desligado');
-    } else if (id === 'window') {
+    } else if (id === 'window' || id === 'living_window') {
       this.audio.playClick();
       this.isNight = !this.isNight;
       if (this.isNight) this.lampOn = true;
@@ -1348,6 +1790,29 @@ export class CozyRoomScene {
       this.audio.playClick();
       document.getElementById('pomodoro-popover')?.classList.remove('hidden');
       this.redrawPomodoroClock();
+    } else if (id === 'trophies') {
+      this.trophyShelf.openModal();
+    } else if (id === 'speaker') {
+      const playing = this.audio.toggleBgm();
+      this.audio.playClick();
+      this.updateSpeakerLed();
+      this.showRoomToast(playing ? '🔊 Caixa de Som · Música Lofi tocando 🎵' : '🔇 Caixa de Som · Música pausada');
+    } else if (id === 'door_to_living') {
+      this.transitionToRoom('living-kitchen');
+    } else if (id === 'door_to_bedroom') {
+      this.transitionToRoom('bedroom');
+    } else if (id === 'coffee_maker') {
+      this.audio.playCoffeeBrew();
+      this.livingKitchen.triggerBrew();
+      this.coffeeFresh = true;
+      this.showRoomToast('☕ Café fresquinho passado! Sua xícara no quarto está cheia e quente.');
+    } else if (id === 'living_tv') {
+      this.audio.playClick();
+      const msg = this.livingKitchen.cycleTV();
+      this.showRoomToast(msg);
+    } else if (id === 'fridge') {
+      this.audio.playFridgeHum();
+      this.showRoomToast('🧊 Geladeira geladinha! Água fresca e lanchinho para continuar os estudos.');
     }
   }
 
@@ -1357,15 +1822,34 @@ export class CozyRoomScene {
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+    this.toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
   }
 
   /* ========================================================================
      TRANSIÇÃO CINEMATOGRÁFICA SENTAR <-> DESKOS <-> EXCEL <-> LEVANTAR
      (PAUSA TOTAL DO WEBGL ENQUANTO ESTIVER NO PC)
      ======================================================================== */
+  ensureBedroomActiveForPc() {
+    if (this.activeRoom === 'bedroom') return;
+    this.livingKitchen.group.visible = false;
+    this.bedroomGroup.visible = true;
+    this.activeRoom = 'bedroom';
+    this.controls.setRoomData({
+      interactables: this.interactables,
+      colliders: this.colliders,
+      bounds: this.bedroomBounds
+    });
+    const badge = document.getElementById('room-name-badge');
+    if (badge) badge.textContent = '🏠 Quarto';
+    this.standingPose = { pos: new THREE.Vector3(0, 1.54, -0.35), yaw: 0, pitch: -0.15 };
+  }
+
   enterPcMode(instant = false, { target = 'deskos', openExplorer = false, folder = null } = {}) {
-    // Só atualiza standingPose se estiver vindo do quarto 3D (WebGL rodando)
+    if (this.activeRoom !== 'bedroom') {
+      this.ensureBedroomActiveForPc();
+      instant = true;
+    }
+
     if (!this.isPaused) {
       this.standingPose = {
         pos: this.camera.position.clone(),
@@ -1397,7 +1881,6 @@ export class CozyRoomScene {
       return;
     }
 
-    // Animação suave da câmera sentando diante do monitor
     this.controls.startCameraTween({
       toPos: { x: 0.06, y: 1.18, z: -1.62 },
       toYaw: 0,
@@ -1437,7 +1920,6 @@ export class CozyRoomScene {
     document.getElementById('room-view')?.classList.remove('hidden');
     this.resume();
 
-    // Retoma a partir da tela do PC e levanta suavemente para a posição em pé
     this.camera.position.set(0.06, 1.18, -1.62);
     this.controls.yaw = 0;
     this.controls.pitch = -0.02;
@@ -1470,6 +1952,9 @@ export class CozyRoomScene {
   startLoop() {
     if (this.isPaused || this.rafId !== null) return;
     this.lastTime = performance.now();
+    this.fpsTracker.lastSample = this.lastTime;
+    this.fpsTracker.frames = 0;
+
     const tick = (now) => {
       if (this.isPaused) {
         this.rafId = null;
@@ -1480,28 +1965,54 @@ export class CozyRoomScene {
       this.lastTime = now;
 
       this.controls.update(dt);
-      this.animateSteam(dt);
-      if (!this.ecoMode) this.animateDust(dt);
+
+      if (this.activeRoom === 'bedroom') {
+        this.animateSteam(dt);
+        if (!this.ecoMode) this.animateDust(dt);
+        if (this.pcFanMesh) this.pcFanMesh.rotation.z -= dt * 5.2;
+        this.trophyShelf?.animate(dt);
+        this.updateWallClock();
+      } else {
+        this.livingKitchen?.animate(dt);
+      }
+
       if (this.isRaining) this.animateRain(dt);
       this.renderer?.render(this.scene, this.camera);
+
+      // Contador FPS opcional (atualiza a cada 500ms)
+      if (this.showFps) {
+        this.fpsTracker.frames += 1;
+        const elapsed = now - this.fpsTracker.lastSample;
+        if (elapsed >= 500) {
+          this.fpsTracker.value = Math.round((this.fpsTracker.frames * 1000) / elapsed);
+          this.fpsTracker.frames = 0;
+          this.fpsTracker.lastSample = now;
+          const el = document.getElementById('fps-badge');
+          if (el) el.textContent = `${this.fpsTracker.value} FPS`;
+        }
+      }
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
   animateSteam(dt) {
+    const speed = this.coffeeFresh ? 0.65 : 0.42;
+    const height = this.coffeeFresh ? 0.34 : 0.24;
+    const peakOpacity = this.coffeeFresh ? 0.56 : 0.44;
     for (const puff of this.steamParticles) {
-      puff.userData.phase = (puff.userData.phase + dt * 0.42) % 1;
+      puff.userData.phase = (puff.userData.phase + dt * speed) % 1;
       const p = puff.userData.phase;
-      puff.position.y = 0.14 + p * 0.24;
+      puff.position.y = 0.14 + p * height;
       puff.position.x = puff.userData.offsetX + Math.sin(p * Math.PI * 2) * 0.018;
       puff.position.z = puff.userData.offsetZ + Math.cos(p * Math.PI * 2) * 0.012;
       puff.scale.setScalar(0.65 + p * 1.15);
-      puff.material.opacity = Math.sin(p * Math.PI) * 0.44;
+      puff.material.opacity = Math.sin(p * Math.PI) * peakOpacity;
     }
   }
 
   animateDust(dt) {
     for (const m of this.dustParticles) {
+      if (!m.visible) continue;
       m.userData.phase += dt * m.userData.speed;
       const p = m.userData.phase;
       m.position.x = m.userData.baseX + Math.sin(p) * 0.07;
@@ -1519,7 +2030,7 @@ export class CozyRoomScene {
     if (!ctx) return;
     ctx.clearRect(0, 0, 256, 160);
     ctx.strokeStyle = this.isNight ? 'rgba(186, 230, 253, 0.55)' : 'rgba(226, 232, 240, 0.72)';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = this.quality === 'ultra' ? 1.7 : 1.4;
     ctx.beginPath();
     for (const d of this.rainDrops) {
       d.y += d.speed * stepDt;

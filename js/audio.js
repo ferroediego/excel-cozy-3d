@@ -187,7 +187,7 @@ export class CozyAudioManager {
   }
 
   toggleBgm() {
-    if (!this.bgm) return;
+    if (!this.bgm) return false;
     if (this.bgm.paused) {
       this.bgmUserPaused = false;
       this.bgm.volume = this.volume;
@@ -198,6 +198,7 @@ export class CozyAudioManager {
     }
     this.savePrefs();
     this.syncUi();
+    return !this.bgmUserPaused;
   }
 
   setVolume(val) {
@@ -438,6 +439,32 @@ export class CozyAudioManager {
       this._tone({ ...n, type: 'triangle', volume: 0.08 });
     }
     this.vibrate([30, 45, 30, 45, 75]);
+  }
+
+  playDoorTransition() {
+    this._tone({ freq: 210, endFreq: 130, duration: 0.08, type: 'triangle', volume: 0.06, delay: 0 });
+    this._tone({ freq: 320, endFreq: 480, duration: 0.14, type: 'sine', volume: 0.04, delay: 0.09 });
+    this.vibrate([18, 30, 14]);
+  }
+
+  playCoffeeBrew() {
+    const bubbles = [
+      { freq: 340, endFreq: 520, delay: 0, duration: 0.09 },
+      { freq: 420, endFreq: 660, delay: 0.11, duration: 0.09 },
+      { freq: 390, endFreq: 600, delay: 0.22, duration: 0.1 },
+      { freq: 520, endFreq: 760, delay: 0.34, duration: 0.11 },
+      { freq: 880, endFreq: 1175, delay: 0.48, duration: 0.18 }
+    ];
+    for (const b of bubbles) {
+      this._tone({ ...b, type: 'sine', volume: 0.055 });
+    }
+    this.vibrate([16, 40, 16, 40, 28]);
+  }
+
+  playFridgeHum() {
+    this._tone({ freq: 240, endFreq: 195, duration: 0.09, type: 'sine', volume: 0.05, delay: 0 });
+    this._tone({ freq: 620, endFreq: 740, duration: 0.08, type: 'triangle', volume: 0.035, delay: 0.09 });
+    this.vibrate(18);
   }
 
   playError() {

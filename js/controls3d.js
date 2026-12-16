@@ -1,26 +1,35 @@
 /**
- * controls3d.js (V2) — Movimentação 1ª Pessoa Mobile + Transição Cinematográfica Sentar/Levantar
- * Suporte a multi-touch (joystick + câmera simultâneos), colisão AABB, raycast de 7 objetos
- * (PC, Café, Caderno, Bloquinho, Abajur, Janela e Pomodoro) e animação suave de gole de café.
+ * controls3d.js (V6) — Movimentação 1ª Pessoa Mobile + Multi-Cômodo + Transição Sentar/Levantar
+ * Suporte a multi-touch (joystick + câmera simultâneos), colisão AABB isolada por cômodo,
+ * raycast dinâmico (Quarto + Estante de Troféus + Caixa de Som + Porta + Sala/Cozinha) e gole de café.
  */
 
 import * as THREE from 'three';
 
 const INTERACT_LABELS = {
-  pc: 'Computador · Abrir Excel',
+  pc: 'Computador · Abrir DeskOS',
   coffee: 'Xícara de Café · Tomar gole',
   notebook: 'Caderno de Atalhos',
   challenges: 'Bloquinho de Desafios',
   lamp: 'Abajur de Mesa · Ligar/Desligar',
   window: 'Janela · Alternar Dia/Noite',
-  pomodoro: 'Timer Pomodoro · Abrir'
+  pomodoro: 'Timer Pomodoro · Abrir',
+  trophies: 'Estante de Troféus · Galeria & Certificado',
+  speaker: 'Caixa de Som · Ligar/Pausar Música',
+  door_to_living: 'Porta · Ir para Sala e Cozinha',
+  door_to_bedroom: 'Porta · Voltar para o Quarto',
+  coffee_maker: 'Cafeteira · Passar Café Fresquinho',
+  living_tv: 'TV da Sala · Mudar Canal',
+  fridge: 'Geladeira · Abrir',
+  living_window: 'Janela · Alternar Dia/Noite'
 };
 
 export class FirstPersonControls3D {
-  constructor({ camera, interactables, colliders, onInteract }) {
+  constructor({ camera, interactables, colliders, bounds = null, onInteract }) {
     this.camera = camera;
     this.interactables = interactables;
     this.colliders = colliders;
+    this.bounds = bounds || { minX: -3.1, maxX: 3.1, minZ: -2.65, maxZ: 2.65 };
     this.onInteract = onInteract;
 
     this.enabled = true;
@@ -288,8 +297,28 @@ export class FirstPersonControls3D {
     this.updateRaycast();
   }
 
+  setRoomData({ interactables, colliders, bounds }) {
+    if (Array.isArray(interactables)) this.interactables = interactables;
+    if (Array.isArray(colliders)) this.colliders = colliders;
+    if (bounds) this.bounds = bounds;
+    this.currentTargetId = null;
+    this.syncInteractUi();
+    this.updateRaycast();
+  }
+
+  setPose({ pos, yaw = 0, pitch = -0.1 }) {
+    if (pos) {
+      this.camera.position.set(pos.x, pos.y ?? this.eyeHeight, pos.z);
+    }
+    this.yaw = yaw;
+    this.pitch = pitch;
+    this.applyCameraRotation();
+    this.updateRaycast();
+  }
+
   collides(x, z) {
-    if (x < -3.1 || x > 3.1 || z < -2.65 || z > 2.65) return true;
+    const b = this.bounds || { minX: -3.1, maxX: 3.1, minZ: -2.65, maxZ: 2.65 };
+    if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) return true;
     const r = 0.34;
     for (const box of this.colliders) {
       if (x + r > box.minX && x - r < box.maxX && z + r > box.minZ && z - r < box.maxZ) {

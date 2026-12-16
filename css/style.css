@@ -2158,12 +2158,13 @@ button {
 
 /* Compact HUD pills em telas menores */
 @media (max-width: 860px) {
-  .room-brand span:last-child {
-    display: none;
+  .room-brand {
+    padding: 5px 9px;
+    font-size: 0.7rem;
   }
   .hud-pill {
-    padding: 0 8px;
-    font-size: 0.69rem;
+    padding: 0 7px;
+    font-size: 0.68rem;
   }
 }
 
@@ -3639,3 +3640,372 @@ button {
   font-size: 10.5px;
   color: #e2e8f0;
 }
+
+/* ==========================================================================
+   V6: MULTI-CÔMODO, QUALIDADE GRÁFICA, FPS, ESTANTE DE TROFÉUS & CERTIFICADO
+   ========================================================================== */
+.room-brand {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.room-hud-actions {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 4px;
+  scrollbar-width: none;
+}
+.room-hud-actions::-webkit-scrollbar {
+  display: none;
+}
+.hud-pill {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 0.67rem;
+  white-space: nowrap;
+}
+.hud-pill-mini {
+  padding: 0 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.63rem;
+}
+.hud-pill-mini[aria-pressed='true'] {
+  background: rgba(20, 83, 45, 0.9);
+  border-color: rgba(74, 222, 128, 0.85);
+  color: #bbf7d0;
+}
+.hud-pill-gold {
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+}
+#btn-quality-mode[data-quality='ultra'] {
+  border-color: rgba(168, 85, 247, 0.7);
+  background: rgba(59, 7, 100, 0.72);
+  color: #f3e8ff;
+}
+#btn-quality-mode[data-quality='eco'] {
+  border-color: rgba(34, 197, 94, 0.65);
+  background: rgba(20, 83, 45, 0.72);
+  color: #dcfce7;
+}
+
+.fps-badge {
+  margin-left: 2px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(74, 222, 128, 0.7);
+  color: #4ade80;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.62rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Fade suave de transição entre cômodos (~350ms) */
+.room-fade-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: #090d16;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 175ms ease;
+}
+.room-fade-overlay.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Modal Galeria de Conquistas & Certificado (z-index 205 para ficar abaixo do #pc-keyboard 210) */
+#trophies-modal {
+  z-index: 205;
+  align-items: flex-start;
+  padding-top: 10px;
+}
+
+.trophies-sheet {
+  position: relative;
+  z-index: 2;
+  width: min(720px, 94vw);
+  max-height: calc(100dvh - 20px);
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  color: #f8fafc;
+  border: 1.5px solid rgba(251, 191, 36, 0.5);
+  border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.trophies-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: rgba(15, 23, 42, 0.85);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.25);
+}
+.trophies-header .cozy-close-btn {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fef3c7;
+  border: 1px solid rgba(251, 191, 36, 0.4);
+}
+.trophies-header .cozy-close-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+.trophies-kicker {
+  display: block;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #fbbf24;
+}
+.trophies-header h2 {
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: #fef3c7;
+}
+.trophies-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.trophies-gallery-body {
+  padding: 10px 14px 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trophies-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.trophies-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+.trophies-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+.trophies-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #22c55e, #fbbf24);
+  transition: width 260ms ease;
+}
+
+.trophies-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.trophy-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+.trophy-card.unlocked {
+  background: linear-gradient(135deg, rgba(120, 53, 15, 0.42), rgba(30, 41, 59, 0.9));
+  border-color: rgba(251, 191, 36, 0.65);
+  box-shadow: 0 4px 16px rgba(245, 158, 11, 0.14);
+}
+.trophy-card.locked {
+  opacity: 0.76;
+}
+.trophy-card-icon {
+  font-size: 1.4rem;
+  line-height: 1;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.trophy-card-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.trophy-card-copy strong {
+  font-size: 0.75rem;
+  color: #fef3c7;
+}
+.trophy-card-copy span {
+  font-size: 0.67rem;
+  color: #cbd5e1;
+  line-height: 1.3;
+}
+.trophy-card-copy small {
+  font-size: 0.62rem;
+  color: #94a3b8;
+  font-weight: 600;
+}
+.trophy-card.unlocked .trophy-card-copy small {
+  color: #4ade80;
+}
+
+/* Certificado Personalizável em Tela Cheia */
+.cert-fullscreen-stage {
+  padding: 10px 14px 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cert-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cert-status-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+}
+.cert-status-badge.unlocked {
+  background: rgba(34, 197, 94, 0.2);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  color: #86efac;
+}
+
+.cert-name-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid #fbbf24;
+}
+.cert-name-field-box {
+  flex: 1;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.cert-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 14px;
+  background: #217346;
+  animation: blinkCursor 0.9s steps(1) infinite;
+}
+@keyframes blinkCursor {
+  50% { opacity: 0; }
+}
+
+.cert-paper {
+  position: relative;
+  background: linear-gradient(135deg, #fffdf5 0%, #fef3c7 100%);
+  color: #0f172a;
+  border: 5px solid #b45309;
+  outline: 2px solid #217346;
+  outline-offset: -10px;
+  border-radius: 8px;
+  padding: 16px 22px;
+  text-align: center;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+.cert-paper-kicker {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #217346;
+  text-transform: uppercase;
+}
+.cert-paper h3 {
+  font-family: Georgia, serif;
+  font-size: 1.2rem;
+  color: #78350f;
+  margin: 4px 0 6px;
+}
+.cert-paper-sub {
+  font-size: 0.72rem;
+  color: #475569;
+}
+.cert-student-name {
+  font-family: Georgia, serif;
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: #0f172a;
+  margin: 6px auto 8px;
+  padding-bottom: 4px;
+  border-bottom: 2px solid #d97706;
+  max-width: 82%;
+}
+.cert-paper-desc {
+  font-size: 0.74rem;
+  color: #334155;
+  max-width: 500px;
+  margin: 0 auto 10px;
+  line-height: 1.35;
+}
+.cert-paper-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.68rem;
+  color: #64748b;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(180, 83, 9, 0.35);
+}
+.cert-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #ffffff;
+  font-weight: 800;
+}
+.cert-lock-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(1.5px);
+  color: #fef3c7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  font-weight: 800;
+  border-radius: 4px;
+  pointer-events: none;
+}
+

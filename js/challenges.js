@@ -2082,10 +2082,11 @@ function createEmptyCompletedMap() {
 }
 
 export class ChallengesManager {
-  constructor(audio, { onEnterPc, onOpenDeskOS } = {}) {
+  constructor(audio, { onEnterPc, onOpenDeskOS, onAchievementsChanged } = {}) {
     this.audio = audio;
     this.onEnterPc = onEnterPc;
     this.onOpenDeskOS = onOpenDeskOS;
+    this.onAchievementsChanged = onAchievementsChanged;
     this.excel = null;
     this.state = this.loadState();
 
@@ -2378,6 +2379,7 @@ export class ChallengesManager {
       if (newlyUnlockedAchievements.length > 0) {
         this.audio?.playChallengeComplete();
         this.showAchievementToast(newlyUnlockedAchievements[0]);
+        this.onAchievementsChanged?.(this.state.achievements);
       } else if (newlyCompletedChallenges.length > 0) {
         const ch = CHALLENGES_DEF.find((c) => c.id === newlyCompletedChallenges[0]);
         this.audio?.playChallengeComplete();
@@ -2406,6 +2408,7 @@ export class ChallengesManager {
     this.hintVisible = false;
     this.saveState();
     this.renderAll();
+    this.onAchievementsChanged?.(this.state.achievements);
   }
 
   renderAll() {

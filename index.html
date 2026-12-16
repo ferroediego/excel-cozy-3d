@@ -40,7 +40,8 @@
     <header class="room-hud-top">
       <div class="room-brand">
         <span class="brand-dot" aria-hidden="true"></span>
-        <span>Quarto Cozy · Excel 3D</span>
+        <span id="room-name-badge">🏠 Quarto</span>
+        <span id="fps-badge" class="fps-badge hidden" aria-live="off">60 FPS</span>
       </div>
       <div class="room-hud-actions">
         <button type="button" id="btn-day-night" class="hud-pill" title="Alternar Dia e Noite">
@@ -51,9 +52,12 @@
           <span id="weather-icon">🌤️</span>
           <span id="weather-label">Limpo</span>
         </button>
-        <button type="button" id="btn-eco-mode" class="hud-pill" title="Alternar Qualidade Alta / Modo Econômico" aria-pressed="false">
-          <span id="eco-icon">⚡</span>
-          <span id="eco-label">Alta</span>
+        <button type="button" id="btn-quality-mode" class="hud-pill" data-quality="high" title="Alternar Qualidade Gráfica (Eco / Alto / Ultra)">
+          <span id="quality-icon">⚡</span>
+          <span id="quality-label">Alto</span>
+        </button>
+        <button type="button" id="btn-fps-toggle" class="hud-pill hud-pill-mini" title="Exibir/Ocultar contador de FPS" aria-pressed="false">
+          <span>FPS</span>
         </button>
         <button type="button" id="btn-room-pomodoro" class="hud-pill" title="Timer Pomodoro na Mesa">
           <span>🍅</span>
@@ -62,6 +66,10 @@
         <button type="button" id="btn-audio-popover" class="hud-pill" title="Música, Chuva e Volume">
           <span id="hud-audio-icon">🎵</span>
           <span>Áudio</span>
+        </button>
+        <button type="button" id="btn-hud-trophies" class="hud-pill hud-pill-gold" title="Estante de Troféus & Certificado">
+          <span>🏆</span>
+          <span>Troféus</span>
         </button>
         <button type="button" id="btn-hud-book" class="hud-pill" title="Caderno de Atalhos">
           <span>📖</span>
@@ -73,6 +81,9 @@
         </button>
       </div>
     </header>
+
+    <!-- Fade suave de transição entre cômodos (Quarto <-> Sala & Cozinha) -->
+    <div id="room-fade-overlay" class="room-fade-overlay" aria-hidden="true"></div>
 
     <!-- Mira discreta no centro -->
     <div id="crosshair" class="crosshair" aria-hidden="true">
@@ -98,7 +109,7 @@
 
     <!-- Área de arraste da câmera (metade direita) -->
     <div id="look-zone" class="look-zone" aria-label="Arraste para olhar ao redor">
-      <span class="look-hint">Arraste para olhar · Mire nos objetos da mesa</span>
+      <span class="look-hint">Arraste para olhar · Mire nos objetos ou na porta</span>
     </div>
   </div>
 
@@ -699,6 +710,72 @@
       <div class="notepad-footer">
         <button type="button" id="btn-free-mode" class="excel-secondary-btn">Usar Excel em Modo Livre</button>
         <button type="button" id="btn-reset-challenges" class="danger-text-btn">Resetar Arquivos & Progresso</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Galeria de Conquistas & Certificado Emoldurado (V6 — Zero Teclado Nativo) -->
+  <div id="trophies-modal" class="cozy-modal hidden" role="dialog" aria-modal="true" aria-labelledby="trophies-title">
+    <div class="cozy-modal-backdrop" data-close-overlay="trophies-modal"></div>
+    <div class="trophies-sheet">
+      <div class="trophies-header">
+        <div>
+          <span class="trophies-kicker">Estante 3D · Marcos da Campanha Excel Cozy</span>
+          <h2 id="trophies-title">🏆 Galeria de Conquistas & Certificado</h2>
+        </div>
+        <div class="trophies-header-actions">
+          <button type="button" id="btn-view-certificate" class="excel-primary-btn">🎓 Ver Certificado</button>
+          <button type="button" class="cozy-close-btn" data-close-overlay="trophies-modal" aria-label="Fechar galeria">×</button>
+        </div>
+      </div>
+
+      <!-- Vista 1: Grade de 5 Troféus + Progresso Geral -->
+      <div id="trophies-gallery-body" class="trophies-gallery-body">
+        <div class="trophies-progress-wrap">
+          <div class="trophies-progress-head">
+            <span>Progresso Geral do Curso</span>
+            <span id="trophies-progress-text">0 de 15 desafios concluídos (0%)</span>
+          </div>
+          <div class="trophies-progress-track">
+            <div id="trophies-progress-fill" class="trophies-progress-fill"></div>
+          </div>
+        </div>
+        <div id="trophies-grid" class="trophies-grid"></div>
+      </div>
+
+      <!-- Vista 2: Certificado Personalizável em Tela Cheia -->
+      <div id="cert-fullscreen-stage" class="cert-fullscreen-stage hidden">
+        <div class="cert-toolbar">
+          <button type="button" id="btn-cert-back" class="excel-secondary-btn">← Voltar à Galeria</button>
+          <span id="cert-status-badge" class="cert-status-badge">🔒 Prévia — Conclua Desafios 1 a 9</span>
+          <button type="button" id="btn-edit-cert-name" class="excel-primary-btn">✏️ Editar Nome</button>
+        </div>
+
+        <!-- Editor de Nome via #pc-keyboard (zero campo de texto nativo) -->
+        <div id="cert-name-editor-row" class="cert-name-editor-row hidden">
+          <div class="cert-name-field-box" aria-label="Nome no certificado">
+            <span id="cert-name-field-val">Estudante Excel Master</span>
+            <span class="cert-cursor" aria-hidden="true"></span>
+          </div>
+          <button type="button" id="btn-save-cert-name" class="excel-primary-btn">Salvar</button>
+          <button type="button" id="btn-cancel-cert-name" class="excel-secondary-btn">Cancelar</button>
+        </div>
+
+        <div class="cert-paper">
+          <div id="cert-lock-overlay" class="cert-lock-overlay">🔒 Conclua os Desafios 1 a 9 para desbloquear oficialmente na parede 3D</div>
+          <div class="cert-paper-kicker">EXCEL COZY 3D · CURSO OFICIAL PT-BR</div>
+          <h3>CERTIFICADO DE CONCLUSÃO</h3>
+          <p class="cert-paper-sub">Certificamos com distinção que</p>
+          <div id="cert-student-name" class="cert-student-name">Estudante Excel Master</div>
+          <p class="cert-paper-desc">
+            concluiu integralmente os Módulos 1 a 5 de <strong>Excel Desktop PT-BR</strong>, dominando edição de planilhas,
+            tabelas dinâmicas, fórmulas condicionais, filtros avançados e gráficos profissionais.
+          </p>
+          <div class="cert-paper-footer">
+            <span>Emitido em: <strong id="cert-issue-date">--/--/----</strong></span>
+            <span class="cert-seal">★ Excel Cozy Certified</span>
+          </div>
+        </div>
       </div>
     </div>
   </div>
