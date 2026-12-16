@@ -155,8 +155,10 @@
         <button type="button" class="ribbon-tab" data-tab="inserir" role="tab">Inserir</button>
         <button type="button" class="ribbon-tab" data-tab="layout" role="tab">Layout da Página</button>
         <button type="button" class="ribbon-tab" data-tab="formulas" role="tab">Fórmulas</button>
+        <button type="button" class="ribbon-tab" data-tab="dados" role="tab">Dados</button>
         <button type="button" class="ribbon-tab" data-tab="exibir" role="tab">Exibir</button>
         <button type="button" id="tab-table-design" class="ribbon-tab contextual-tab hidden" data-tab="table-design" role="tab">Design da Tabela</button>
+        <button type="button" id="tab-chart-design" class="ribbon-tab contextual-tab chart-ctx-tab hidden" data-tab="chart-design" role="tab">Design do Gráfico</button>
       </div>
       <div class="ribbon-body" id="ribbon-body"></div>
     </nav>
@@ -174,16 +176,22 @@
       <button type="button" id="btn-right-click" class="right-click-btn" title="Abrir menu de Clique Direito na seleção atual">Clique Direito ▾</button>
     </div>
 
-    <!-- Área Principal da Planilha (ou estado fechado) -->
+    <!-- Área Principal da Planilha (ou Aba de Gráfico / Estado Fechado) -->
     <main class="excel-sheet-stage" id="excel-sheet-stage">
       <div id="excel-grid-viewport" class="excel-grid-viewport">
         <div id="excel-zoom-layer" class="excel-zoom-layer">
-          <table id="excel-table" class="excel-table" role="grid" aria-label="Planilha Excel A até Z, linhas 1 até 50">
+          <table id="excel-table" class="excel-table" role="grid" aria-label="Planilha Excel A até Z">
             <thead id="excel-thead"></thead>
             <tbody id="excel-tbody"></tbody>
           </table>
         </div>
       </div>
+
+      <!-- Camada de Gráficos Flutuantes sobre a Planilha -->
+      <div id="excel-chart-layer" class="excel-chart-layer"></div>
+
+      <!-- Aba Dedicada de Gráfico (após Mover Gráfico → Nova Planilha) -->
+      <div id="excel-chart-sheet-view" class="excel-chart-sheet-view hidden"></div>
 
       <!-- Estado quando a pasta de trabalho foi fechada (Arquivo -> Fechar) -->
       <div id="excel-empty-workspace" class="excel-empty-workspace hidden">
@@ -241,6 +249,7 @@
         <button type="button" class="bs-nav-btn" data-bs-pane="novo">Novo</button>
         <button type="button" class="bs-nav-btn" data-bs-action="salvar">Salvar</button>
         <button type="button" class="bs-nav-btn" data-bs-action="salvar-como">Salvar Como</button>
+        <button type="button" class="bs-nav-btn" data-bs-action="imprimir">Imprimir</button>
         <button type="button" class="bs-nav-btn" data-bs-action="fechar">Fechar</button>
       </aside>
       <section class="backstage-content" id="backstage-content"></section>
@@ -285,7 +294,99 @@
       </div>
     </div>
 
-    <!-- DIÁLOGO INTERNO DO EXCEL (ALTURA DA LINHA / LARGURA / RENOMEAR / SALVAR COMO / ZOOM — SEM TECLADO NATIVO) -->
+    <!-- V4 MODAL: CLASSIFICAR EM MÚLTIPLOS NÍVEIS -->
+    <div id="sort-modal" class="v4-modal hidden" role="dialog" aria-modal="true" aria-label="Classificar em Múltiplos Níveis">
+      <div class="excel-dialog-header">
+        <span>↕ Classificar (Múltiplos Níveis)</span>
+        <button type="button" id="btn-sort-close" class="dialog-x-btn" aria-label="Fechar">×</button>
+      </div>
+      <div class="v4-modal-toolbar">
+        <button type="button" id="btn-sort-add-level" class="excel-secondary-btn">+ Adicionar Nível</button>
+        <span class="v4-modal-note">Meus dados contêm cabeçalhos ✓</span>
+      </div>
+      <div id="sort-levels-list" class="v4-modal-body sort-levels-list"></div>
+      <div class="fr-footer">
+        <span id="sort-summary-hint" class="fr-format-status">Ordenação estável por níveis</span>
+        <div class="fr-actions">
+          <button type="button" id="btn-sort-cancel" class="excel-secondary-btn">Cancelar</button>
+          <button type="button" id="btn-sort-ok" class="excel-primary-btn">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- V4 MODAL: SELECIONAR DADOS DO GRÁFICO -->
+    <div id="chart-data-modal" class="v4-modal hidden" role="dialog" aria-modal="true" aria-label="Selecionar Fonte de Dados do Gráfico">
+      <div class="excel-dialog-header">
+        <span>📊 Selecionar Fonte de Dados</span>
+        <button type="button" id="btn-cd-close" class="dialog-x-btn" aria-label="Fechar">×</button>
+      </div>
+      <div class="v4-modal-body">
+        <div class="fr-row">
+          <label class="fr-label" for="cd-cat-select">Eixo (Categorias):</label>
+          <select id="cd-cat-select" class="v4-select"></select>
+        </div>
+        <div class="fr-row">
+          <label class="fr-label" for="cd-val-select">Valores (Série):</label>
+          <select id="cd-val-select" class="v4-select"></select>
+        </div>
+      </div>
+      <div class="fr-footer">
+        <span class="fr-format-status">Agrupamento automático (Soma por Categoria)</span>
+        <div class="fr-actions">
+          <button type="button" id="btn-cd-cancel" class="excel-secondary-btn">Cancelar</button>
+          <button type="button" id="btn-cd-ok" class="excel-primary-btn">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- V4 MODAL: MOVER GRÁFICO -->
+    <div id="move-chart-modal" class="v4-modal hidden" role="dialog" aria-modal="true" aria-label="Mover Gráfico">
+      <div class="excel-dialog-header">
+        <span>↗ Mover Gráfico</span>
+        <button type="button" id="btn-mc-close" class="dialog-x-btn" aria-label="Fechar">×</button>
+      </div>
+      <div class="v4-modal-body">
+        <label class="mc-radio-row">
+          <input type="radio" name="mc-dest" id="mc-radio-new" value="new" checked />
+          <span>Nova planilha:</span>
+          <div id="mc-new-name-field" class="dialog-readonly-field fr-field active" role="textbox" aria-readonly="true">
+            <span id="mc-new-name-value">Gráfico1</span><span id="mc-new-name-cursor" class="fb-cursor"></span>
+          </div>
+        </label>
+        <label class="mc-radio-row">
+          <input type="radio" name="mc-dest" id="mc-radio-obj" value="object" />
+          <span>Objeto em:</span>
+          <select id="mc-obj-select" class="v4-select"></select>
+        </label>
+      </div>
+      <div class="fr-footer">
+        <span class="fr-format-status">Escolha onde posicionar o gráfico</span>
+        <div class="fr-actions">
+          <button type="button" id="btn-mc-cancel" class="excel-secondary-btn">Cancelar</button>
+          <button type="button" id="btn-mc-ok" class="excel-primary-btn">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- V4 MODAL: VISUALIZAR IMPRESSÃO (RETRATO / PAISAGEM) -->
+    <div id="print-preview-modal" class="print-preview-overlay hidden" role="dialog" aria-modal="true" aria-label="Visualizar Impressão">
+      <div class="print-preview-bar">
+        <div class="pp-bar-left">
+          <strong>🖨️ Visualizar Impressão</strong>
+          <span id="pp-orient-badge" class="pp-badge">Orientação: Paisagem</span>
+        </div>
+        <div class="pp-bar-actions">
+          <button type="button" id="btn-pp-portrait" class="excel-secondary-btn">Retrato</button>
+          <button type="button" id="btn-pp-landscape" class="excel-secondary-btn">Paisagem</button>
+          <button type="button" id="btn-pp-close" class="excel-primary-btn">Voltar à Planilha</button>
+        </div>
+      </div>
+      <div class="print-preview-stage">
+        <div id="print-paper" class="print-paper is-landscape"></div>
+      </div>
+    </div>
+
+    <!-- DIÁLOGO INTERNO DO EXCEL (ALTURA DA LINHA / LARGURA / RENOMEAR / SALVAR COMO / ZOOM / FILTRO NUMÉRICO) -->
     <div id="excel-dialog" class="excel-dialog-backdrop hidden" role="dialog" aria-modal="true">
       <div class="excel-dialog-box">
         <div class="excel-dialog-header">

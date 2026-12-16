@@ -85,10 +85,14 @@ const SHORTCUT_CATEGORIES = [
     label: 'Arquivo',
     items: [
       { keys: 'CTRL + B', desc: 'Salvar pasta de trabalho (atalho PT-BR)' },
+      { keys: 'CTRL + P', desc: 'Visualizar Impressão (Retrato ou Paisagem)' },
+      { keys: 'Dados → Classificar', desc: 'Ordenar em múltiplos níveis (+ Adicionar Nível)' },
+      { keys: 'Inserir → Gráficos', desc: 'Criar Colunas Agrupadas e mover para nova planilha' },
       { keys: 'Botão Disquete', desc: 'Salvar rapidamente pela Barra de Acesso Rápido' },
       { keys: 'Arquivo → Abrir', desc: 'Abrir pasta de trabalho salva (ex.: Exerc_Basico_2016)' },
       { keys: 'Arquivo → Novo', desc: 'Criar pasta em branco ou pesquisar modelos (Lista de filmes)' },
       { keys: 'Arquivo → Salvar Como', desc: 'Salvar cópia com novo nome' },
+      { keys: 'Arquivo → Imprimir', desc: 'Abrir prévia de impressão da planilha ou gráfico' },
       { keys: 'Arquivo → Fechar', desc: 'Fechar a pasta de trabalho ativa' },
       { keys: 'CTRL + F1', desc: 'Alternar Faixa de Opções (somente guias / completa)' }
     ]

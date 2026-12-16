@@ -14,6 +14,10 @@ import {
   normalizeName,
   parsePtBrNumber
 } from './formula-engine.js';
+import {
+  FIXA8_DATASET_ID,
+  FIXA8_TOTAL_ROWS
+} from './virtual-dataset.js';
 
 const CHALLENGES_STORAGE_KEY = 'excelCozy3d_challenges_v1';
 
@@ -287,6 +291,78 @@ function createSheetFixa7() {
   };
 }
 
+function createSheetFixa8() {
+  return {
+    id: 'fixa8',
+    name: 'Fixa8',
+    zoom: 100,
+    orientation: 'portrait',
+    datasetId: FIXA8_DATASET_ID,
+    rowCount: FIXA8_TOTAL_ROWS, // A1:F5117 (Virtual Scrolling)
+    defaultRowHeight: 20,
+    rowHeights: {},
+    colWidths: { 0: 132, 1: 88, 2: 124, 3: 98, 4: 48, 5: 112 },
+    colWidthUnits: {},
+    cells: {}, // Dados gerados deterministicamente via virtual-dataset.js
+    cellOverrides: {},
+    styles: {},
+    merges: [],
+    tables: [],
+    charts: [],
+    sortSpec: [],
+    autoFittedCols: []
+  };
+}
+
+function createSheetFixa9() {
+  return {
+    id: 'fixa9',
+    name: 'Fixa9',
+    zoom: 100,
+    orientation: 'portrait',
+    defaultRowHeight: 20,
+    rowHeights: {},
+    colWidths: { 0: 128, 1: 98, 2: 52, 3: 116 },
+    colWidthUnits: {},
+    cells: {
+      A1: 'Vendedor', B1: 'Região', C1: 'UF', D1: 'Valor',
+      A2: 'Carlos Mendes', B2: 'Sudeste', C2: 'SP', D2: '148.500,00',
+      A3: 'Rosa Valente', B3: 'Sudeste', C3: 'SP', D3: '112.300,00',
+      A4: 'Ana Paula Lima', B4: 'Sudeste', C4: 'RJ', D4: '165.400,00',
+      A5: 'Benjamim Bicudo', B5: 'Sudeste', C5: 'RJ', D5: '94.200,00',
+      A6: 'Juliana Costa', B6: 'Sudeste', C6: 'MG', D6: '189.750,00',
+      A7: 'Pedro Rocha', B7: 'Sudeste', C7: 'MG', D7: '72.100,00',
+      A8: 'Fernanda Alves', B8: 'Nordeste', C8: 'BA', D8: '134.800,00',
+      A9: 'Diego Santos', B9: 'Nordeste', C9: 'BA', D9: '88.650,00',
+      A10: 'Lucas Martins', B10: 'Sul', C10: 'RS', D10: '154.900,00',
+      A11: 'Mariana Souza', B11: 'Sul', C11: 'PR', D11: '126.400,00',
+      A12: 'Patrícia Gomes', B12: 'Sul', C12: 'SC', D12: '118.250,00',
+      A13: 'João Ferreira', B13: 'Nordeste', C13: 'PE', D13: '142.600,00',
+      A14: 'Rafael Oliveira', B14: 'Sul', C14: 'PR', D14: '64.300,00',
+      A15: 'Rosa Valente', B15: 'Nordeste', C15: 'PE', D15: '58.900,00',
+      A16: 'Carlos Mendes', B16: 'Sul', C16: 'SC', D16: '61.500,00',
+      A17: 'Ana Paula Lima', B17: 'Sul', C17: 'RS', D17: '79.400,00'
+    },
+    styles: {
+      A1: { bold: true, bg: '#d9e1f2', border: true },
+      B1: { bold: true, bg: '#d9e1f2', border: true },
+      C1: { bold: true, bg: '#d9e1f2', border: true },
+      D1: { bold: true, bg: '#d9e1f2', border: true },
+      D2: { currency: true }, D3: { currency: true }, D4: { currency: true },
+      D5: { currency: true }, D6: { currency: true }, D7: { currency: true },
+      D8: { currency: true }, D9: { currency: true }, D10: { currency: true },
+      D11: { currency: true }, D12: { currency: true }, D13: { currency: true },
+      D14: { currency: true }, D15: { currency: true }, D16: { currency: true },
+      D17: { currency: true }
+    },
+    merges: [],
+    tables: [],
+    charts: [],
+    sortSpec: [],
+    autoFittedCols: []
+  };
+}
+
 const SHEET_FACTORIES = {
   fixa1: createSheetFixa1,
   planilha2: createSheetPlanilha2,
@@ -294,7 +370,9 @@ const SHEET_FACTORIES = {
   fixa4_8: createSheetFixa4_8,
   fixa5: createSheetFixa5,
   fixa6: createSheetFixa6,
-  fixa7: createSheetFixa7
+  fixa7: createSheetFixa7,
+  fixa8: createSheetFixa8,
+  fixa9: createSheetFixa9
 };
 
 /** Cria uma cópia limpa de uma aba específica do Exerc_Basico_2016 pelo ID */
@@ -303,7 +381,7 @@ export function createDefaultExercSheetById(sheetId) {
   return fn ? fn() : null;
 }
 
-/** Cria a pasta de trabalho pré-carregada Exerc_Basico_2016 (Módulos 1 a 4) */
+/** Cria a pasta de trabalho pré-carregada Exerc_Basico_2016 (Módulos 1 a 5) */
 export function createExercBasicoWorkbook() {
   return {
     name: 'Exerc_Basico_2016',
@@ -315,26 +393,31 @@ export function createExercBasicoWorkbook() {
       createSheetFixa4_8(),
       createSheetFixa5(),
       createSheetFixa6(),
-      createSheetFixa7()
+      createSheetFixa7(),
+      createSheetFixa8(),
+      createSheetFixa9()
     ]
   };
 }
 
-/** Migra um Exerc_Basico_2016 salvo na V1/V2 injetando apenas as abas novas (Fixa4..Fixa7) sem perder dados */
+/** Migra um Exerc_Basico_2016 salvo na V1/V2/V3 injetando apenas as abas novas (Fixa4..Fixa9) sem perder dados */
 export function migrateExercBasicoWorkbook(wb) {
   if (!wb || !Array.isArray(wb.sheets)) return createExercBasicoWorkbook();
   const existingIds = new Set(wb.sheets.map((s) => s.id));
   const existingNames = new Set(wb.sheets.map((s) => normalizeName(s.name)));
 
-  // Garante campos V3 em todas as abas existentes
+  // Garante campos V3/V4 em todas as abas existentes
   for (const sh of wb.sheets) {
     if (!sh.merges) sh.merges = [];
     if (!sh.tables) sh.tables = [];
     if (!sh.colWidthUnits) sh.colWidthUnits = {};
     if (!sh.autoFittedCols) sh.autoFittedCols = [];
+    if (!sh.charts) sh.charts = [];
+    if (!sh.sortSpec) sh.sortSpec = [];
+    if (!sh.orientation) sh.orientation = 'portrait';
   }
 
-  const requiredIds = ['fixa4', 'fixa4_8', 'fixa5', 'fixa6', 'fixa7'];
+  const requiredIds = ['fixa4', 'fixa4_8', 'fixa5', 'fixa6', 'fixa7', 'fixa8', 'fixa9'];
   for (const id of requiredIds) {
     const fresh = createDefaultExercSheetById(id);
     if (!fresh) continue;
@@ -496,6 +579,35 @@ export const CHALLENGES_DEF = [
       { id: 'c7_tbl_total', label: '5. Formate o intervalo O1:P5 como Tabela com "Estilo de Tabela Clara 17".', hint: 'Role até a coluna O, clique em O1 (ou selecione O1:P5) → Formatar como Tabela → Estilo de Tabela Clara 17.' },
       { id: 'c7_name_total', label: '6. Renomeie a tabela de O1:P5 para TotalGeral e pressione ENTER.', hint: 'Com O1 selecionado, em "Design da Tabela" mude o Nome da Tabela para TotalGeral e dê ENTER.' },
       { id: 'c7_formulas', label: '7. Aplique =SOMA(...), =MÉDIA(...), =MÍNIMO(...) e =MÁXIMO(...) em P2:P5 sobre ResumoCidades.', hint: 'Em P2 digite =SOMA(ResumoCidades) (ou =SOMA(B2:M17)), P3 =MÉDIA(ResumoCidades), P4 =MÍNIMO(ResumoCidades), P5 =MÁXIMO(ResumoCidades). Dica: o autocomplete do teclado sugere ResumoCidades!' }
+    ]
+  },
+  {
+    id: 'desafio8',
+    title: 'Desafio 8 — Exercício de Fixação 8',
+    subtitle: 'Módulo 4: Classificar e Filtrar (5.117 linhas)',
+    resetSheetIds: ['fixa8'],
+    steps: [
+      { id: 'c8_open', label: '1. Abra a pasta de trabalho Exerc_Basico_2016.', hint: 'Vá em Arquivo → Abrir → Exerc_Basico_2016.xlsx.' },
+      { id: 'c8_fixa8', label: '2. Clique na planilha Fixa8 para ativá-la.', hint: 'Role as abas na Barra de Status inferior e toque em "Fixa8".' },
+      { id: 'c8_table', label: '3. Clique em A1 e converta A1:F5117 em Tabela com "Estilo de Tabela Clara 2" (azul).', hint: 'Com A1 selecionado, clique em Página Inicial → Formatar como Tabela → Estilo de Tabela Clara 2.' },
+      { id: 'c8_tblname', label: '4. Altere o nome da tabela para Classificar_Filtrar e pressione ENTER.', hint: 'Na guia "Design da Tabela", clique em Nome da Tabela, digite Classificar_Filtrar e pressione ENTER.' },
+      { id: 'c8_sort', label: '5. Classifique por Vendedor (A a Z) e, como 2º nível, por Valor (Maior para o Menor).', hint: 'Vá em Dados (ou Página Inicial) → Classificar → Nível 1: Vendedor (A a Z) → clique "+ Adicionar Nível" → Nível 2: Valor (Maior para o Menor) → OK.' },
+      { id: 'c8_filter', label: '6. Filtre Região = Sudeste, Vendedor = Benjamim Bicudo e Valor > 8.500.200,93.', hint: 'Use as setinhas ▾ nos cabeçalhos: Região → Sudeste; Vendedor → Benjamim Bicudo; Valor → Filtros de Número → É Maior do que... → digite 8.500.200,93 e aperte ENTER.' },
+      { id: 'c8_save_close', label: '7. Salve e feche a pasta de trabalho.', hint: 'Toque no disquete 💾 e depois em Arquivo → Fechar.' }
+    ]
+  },
+  {
+    id: 'desafio9',
+    title: 'Desafio 9 — Exercício de Fixação 9',
+    subtitle: 'Módulo 5: Gráficos e Impressão',
+    resetSheetIds: ['fixa9'],
+    steps: [
+      { id: 'c9_open', label: '1. Abra a pasta de trabalho Exerc_Basico_2016.', hint: 'Vá em Arquivo → Abrir → Exerc_Basico_2016.xlsx.' },
+      { id: 'c9_chart', label: '2. Na planilha de vendas por UF (Fixa9), crie um gráfico de Colunas Agrupadas.', hint: 'Ative a aba "Fixa9", clique em uma célula dos dados e vá em Inserir → 📊 Colunas Agrupadas.' },
+      { id: 'c9_data', label: '3. Exiba no gráfico os valores (Valor) relacionados com a UF.', hint: 'Com o gráfico selecionado, abra "Design do Gráfico" → "Selecionar Dados" e confirme Categoria: UF e Valores: Valor.' },
+      { id: 'c9_print_landscape', label: '4. Configure a orientação para Paisagem e abra Visualizar Impressão do gráfico.', hint: 'Vá em Layout da Página → Orientação ▾ → Paisagem, depois abra Arquivo → Imprimir (ou 🖨️ Visualizar Impressão em Design do Gráfico).' },
+      { id: 'c9_move_sheet', label: '5. Mova o gráfico para uma nova planilha.', hint: 'Selecione o gráfico → guia "Design do Gráfico" → "Mover Gráfico" → escolha "Nova planilha" e clique em OK.' },
+      { id: 'c9_save_close', label: '6. Salve e feche a pasta de trabalho.', hint: 'Toque no disquete 💾 e depois em Arquivo → Fechar.' }
     ]
   }
 ];
@@ -919,6 +1031,133 @@ export function evaluateChallengesProgress(progressState, event, snapshot) {
     }
   }
 
+  // ---------------- DESAFIO 8 (Módulo 4: Fixa8 A1:F5117, Clara 2, Classificar 2 níveis, Filtro Numérico) ----------------
+  if (isExercBasico) {
+    markStep('desafio8', 'c8_open');
+    if (activeSheetNorm === 'FIXA8') markStep('desafio8', 'c8_fixa8');
+
+    const fixa8 = getSheetByNorm('FIXA8');
+    if (fixa8) {
+      const tbl8 = findTableByRange(fixa8, 'A1:F5117') || (fixa8.tables || [])[0];
+      if (tbl8 && tbl8.style === 'light-2' && String(tbl8.range || '').toUpperCase() === 'A1:F5117') {
+        markStep('desafio8', 'c8_table');
+      }
+      if (tbl8 && normalizeName(tbl8.name) === 'CLASSIFICAR_FILTRAR') {
+        markStep('desafio8', 'c8_tblname');
+      }
+
+      // Etapa 5: Classificar 2 níveis: Nível 1 Vendedor (col 0, asc) + Nível 2 Valor (col 2, desc)
+      const spec = fixa8.sortSpec || [];
+      if (
+        spec.length >= 2 &&
+        Number(spec[0].col) === 0 && spec[0].dir === 'asc' &&
+        Number(spec[1].col) === 2 && spec[1].dir === 'desc'
+      ) {
+        markStep('desafio8', 'c8_sort');
+      }
+
+      // Etapa 6: Região = Sudeste (col 3), Vendedor = Benjamim Bicudo (col 0), Valor > 8.500.200,93 (col 2)
+      if (tbl8) {
+        const fReg = tbl8.filters?.[3];
+        const fVend = tbl8.filters?.[0];
+        const nfVal = tbl8.numFilters?.[2];
+        const regOk = Array.isArray(fReg) && fReg.length === 1 && normalizeName(fReg[0]) === 'SUDESTE';
+        const vendOk = Array.isArray(fVend) && fVend.length === 1 && normalizeName(fVend[0]) === 'BENJAMIM BICUDO';
+        const valOk =
+          nfVal &&
+          nfVal.op === 'gt' &&
+          typeof nfVal.value === 'number' &&
+          Math.abs(nfVal.value - 8500200.93) < 0.02;
+
+        if (regOk && vendOk && valOk) {
+          markStep('desafio8', 'c8_filter');
+        }
+      }
+
+      const c8 = progressState.completedSteps.desafio8 || {};
+      if (
+        (event?.type === 'save' || event?.type === 'save_as') &&
+        c8.c8_table &&
+        c8.c8_tblname &&
+        c8.c8_sort &&
+        c8.c8_filter
+      ) {
+        progressState.meta.c8SavedReady = true;
+      }
+    }
+  }
+
+  if (
+    event?.type === 'close_workbook' &&
+    cleanFileName(event.fileName) === 'EXERC_BASICO_2016' &&
+    progressState.completedSteps.desafio8?.c8_filter &&
+    progressState.meta.c8SavedReady
+  ) {
+    markStep('desafio8', 'c8_save_close');
+  }
+
+  // ---------------- DESAFIO 9 (Módulo 5: Gráfico Colunas Agrupadas Valor x UF, Paisagem + Imprimir, Mover) ----------------
+  if (isExercBasico) {
+    markStep('desafio9', 'c9_open');
+
+    // Coleta todos os gráficos existentes em planilhas ou em abas dedicadas de gráfico
+    const allCharts = [];
+    for (const sh of wb.sheets || []) {
+      if (sh.type === 'chart' && sh.chart) {
+        allCharts.push({ chart: sh.chart, sheet: sh, isDedicatedSheet: true });
+      }
+      for (const ch of sh.charts || []) {
+        allCharts.push({ chart: ch, sheet: sh, isDedicatedSheet: false });
+      }
+    }
+
+    const colChartEntry = allCharts.find((entry) => entry.chart?.type === 'column-clustered');
+    if (colChartEntry) {
+      markStep('desafio9', 'c9_chart');
+
+      const catOk = normalizeName(colChartEntry.chart.categoryLabel) === 'UF';
+      const valOk = normalizeName(colChartEntry.chart.valueLabel) === 'VALOR';
+      if (catOk && valOk) {
+        markStep('desafio9', 'c9_data');
+      }
+    }
+
+    // Etapa 4: Orientação Paisagem + Visualizar Impressão do gráfico
+    if (
+      event?.type === 'print_preview' &&
+      event.orientation === 'landscape' &&
+      (event.hasChart || Boolean(colChartEntry))
+    ) {
+      markStep('desafio9', 'c9_print_landscape');
+    }
+
+    // Etapa 5: Mover gráfico para nova planilha dedicada
+    const movedEntry = allCharts.find((entry) => entry.isDedicatedSheet && entry.chart?.type === 'column-clustered');
+    if (movedEntry || event?.type === 'move_chart_new_sheet') {
+      markStep('desafio9', 'c9_move_sheet');
+    }
+
+    const c9 = progressState.completedSteps.desafio9 || {};
+    if (
+      (event?.type === 'save' || event?.type === 'save_as') &&
+      c9.c9_chart &&
+      c9.c9_data &&
+      c9.c9_print_landscape &&
+      c9.c9_move_sheet
+    ) {
+      progressState.meta.c9SavedReady = true;
+    }
+  }
+
+  if (
+    event?.type === 'close_workbook' &&
+    cleanFileName(event.fileName) === 'EXERC_BASICO_2016' &&
+    progressState.completedSteps.desafio9?.c9_move_sheet &&
+    progressState.meta.c9SavedReady
+  ) {
+    markStep('desafio9', 'c9_save_close');
+  }
+
   // Verifica desafios recém-completados (totalmente genérico para N desafios!)
   for (const ch of CHALLENGES_DEF) {
     const map = progressState.completedSteps[ch.id] || {};
@@ -968,7 +1207,7 @@ export class ChallengesManager {
       activeChallengeId: null,
       completedSteps: createEmptyCompletedMap(),
       completedChallenges: {},
-      meta: { c3SavedWithData: false, c4SavedReady: false }
+      meta: { c3SavedWithData: false, c4SavedReady: false, c8SavedReady: false, c9SavedReady: false }
     };
     try {
       const raw = localStorage.getItem(CHALLENGES_STORAGE_KEY);
@@ -1164,10 +1403,12 @@ export class ChallengesManager {
     delete this.state.completedChallenges[challengeId];
     if (challengeId === 'desafio3') this.state.meta.c3SavedWithData = false;
     if (challengeId === 'desafio4') this.state.meta.c4SavedReady = false;
+    if (challengeId === 'desafio8') this.state.meta.c8SavedReady = false;
+    if (challengeId === 'desafio9') this.state.meta.c9SavedReady = false;
     this.saveState();
 
     if (this.excel && Array.isArray(ch.resetSheetIds)) {
-      this.excel.resetExercSheets(ch.resetSheetIds);
+      this.excel.resetExercSheets(ch.resetSheetIds, { removeChartSheets: challengeId === 'desafio9' });
     }
     this.renderAll();
     this.excel?.showToast(`Aba(s) do ${ch.title.split('—')[0].trim()} restaurada(s)!`);
@@ -1197,7 +1438,7 @@ export class ChallengesManager {
       activeChallengeId: null,
       completedSteps: createEmptyCompletedMap(),
       completedChallenges: {},
-      meta: { c3SavedWithData: false, c4SavedReady: false }
+      meta: { c3SavedWithData: false, c4SavedReady: false, c8SavedReady: false, c9SavedReady: false }
     };
     this.hintVisible = false;
     this.saveState();

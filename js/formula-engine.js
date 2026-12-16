@@ -24,13 +24,13 @@ export function colLetterToIndex(letter) {
   return idx - 1;
 }
 
-export function parseCellRef(ref) {
+export function parseCellRef(ref, maxRow = 10000) {
   const m = /^\$?([A-Z]+)\$?(\d+)$/i.exec(String(ref ?? '').trim());
   if (!m) return null;
   const colLetter = m[1].toUpperCase();
   const row = parseInt(m[2], 10);
   const col = colLetterToIndex(colLetter);
-  if (col < 0 || col > 25 || row < 1 || row > 50) return null;
+  if (col < 0 || col > 25 || row < 1 || row > maxRow) return null;
   return { col, row, colLetter, id: `${colLetter}${row}` };
 }
 
@@ -98,7 +98,10 @@ export function formatPtBrNumber(num, { currency = false, decimals = null } = {}
  * Retorna { ok, value, isFormula, error }
  */
 export function evaluateCell(cellId, sheet, visited = new Set()) {
-  const raw = sheet?.cells?.[cellId];
+  let raw = sheet?.cells?.[cellId];
+  if (raw === undefined && typeof sheet?._getCellRaw === 'function') {
+    raw = sheet._getCellRaw(cellId);
+  }
   if (raw === undefined || raw === null || raw === '') {
     return { ok: true, value: '', isFormula: false };
   }
@@ -248,7 +251,7 @@ export function shiftFormula(rawFormula, dCol = 0, dRow = 0) {
           const parsed = parseCellRef(`${m[2]}${m[4]}`);
           if (parsed) {
             const nextC = m[1] ? parsed.col : Math.max(0, Math.min(25, parsed.col + dCol));
-            const nextR = m[3] ? parsed.row : Math.max(1, Math.min(50, parsed.row + dRow));
+            const nextR = m[3] ? parsed.row : Math.max(1, Math.min(10000, parsed.row + dRow));
             out += `${m[1]}${colIndexToLetter(nextC)}${m[3]}${nextR}`;
             i += m[0].length;
             continue;

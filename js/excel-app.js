@@ -28,10 +28,24 @@ import {
   migrateExercBasicoWorkbook,
   createListaDeFilmesTemplate
 } from './challenges.js';
+import {
+  FIXA8_DATASET_ID,
+  FIXA8_TOTAL_ROWS,
+  attachVirtualResolver,
+  computeVirtualSheetView,
+  getVirtualCellRaw,
+  getVirtualColumnUniqueValues,
+  matchesNumericFilter
+} from './virtual-dataset.js';
+import {
+  detectSheetColumns,
+  pickDefaultChartColumns,
+  renderClusteredColumnChartSVG
+} from './charts.js';
 
 const FILES_STORAGE_KEY = 'excelCozy3d_files_v1';
 const COLS_COUNT = 26; // A..Z
-const ROWS_COUNT = 50; // 1..50
+const ROWS_COUNT = 50; // 1..50 padrão (abas virtualizadas usam sheet.rowCount)
 
 export const NAMED_FILL_COLORS = [
   { name: 'Sem Preenchimento', bg: '' },
@@ -54,6 +68,16 @@ export const TABLE_STYLES = {
     stripeBg: '#f2f2f2',
     baseBg: '#ffffff',
     borderColor: '#cbd5e1'
+  },
+  'light-2': {
+    id: 'light-2',
+    name: 'Estilo de Tabela Clara 2',
+    headerBg: '#d9e2f3',
+    headerColor: '#1e3a8a',
+    headerBorder: '#4472c4',
+    stripeBg: '#e9eff8',
+    baseBg: '#ffffff',
+    borderColor: '#8ea9db'
   },
   'light-5': {
     id: 'light-5',
@@ -90,6 +114,7 @@ function createBlankWorkbook(name = 'Pasta1') {
         id: `sheet_${Date.now()}`,
         name: 'Planilha1',
         zoom: 100,
+        orientation: 'portrait',
         defaultRowHeight: 20,
         rowHeights: {},
         colWidths: {},
@@ -98,6 +123,8 @@ function createBlankWorkbook(name = 'Pasta1') {
         styles: {},
         merges: [],
         tables: [],
+        charts: [],
+        sortSpec: [],
         autoFittedCols: []
       }
     ]
@@ -146,6 +173,15 @@ export class ExcelDesktopApp {
     // Modal Localizar e Substituir (Ctrl+U)
     this.findReplace = null; // null | { activeField: 'find'|'replace', find, replace, formatBg, formatBgName }
 
+    // V4: Gráficos, Classificar, Mover Gráfico, Print Preview & Virtual Scroll
+    this.selectedChartId = null;
+    this.sortModalState = null;
+    this.chartDataState = null;
+    this.moveChartState = null;
+    this.printPreviewOpen = false;
+    this.virtualScrollRaf = null;
+    this.lastVirtualWindow = null;
+
     // Histórico Undo/Redo
     this.undoStack = [];
     this.redoStack = [];
@@ -176,6 +212,7 @@ export class ExcelDesktopApp {
       ribbonOptionsMenu: document.getElementById('ribbon-options-menu'),
       ribbonPopover: document.getElementById('ribbon-popover'),
       tabTableDesign: document.getElementById('tab-table-design'),
+      tabChartDesign: document.getElementById('tab-chart-design'),
       btnAutoFill: document.getElementById('btn-autofill-mode'),
       namebox: document.getElementById('excel-namebox'),
       formulaDisplay: document.getElementById('excel-formula-display'),
@@ -185,6 +222,8 @@ export class ExcelDesktopApp {
       zoomLayer: document.getElementById('excel-zoom-layer'),
       thead: document.getElementById('excel-thead'),
       tbody: document.getElementById('excel-tbody'),
+      chartLayer: document.getElementById('excel-chart-layer'),
+      chartSheetView: document.getElementById('excel-chart-sheet-view'),
       emptyWs: document.getElementById('excel-empty-workspace'),
       statusMode: document.getElementById('excel-status-mode'),
       sheetTabs: document.getElementById('excel-sheet-tabs'),
@@ -203,6 +242,23 @@ export class ExcelDesktopApp {
       frReplaceCursor: document.getElementById('fr-replace-cursor'),
       frFormatSwatches: document.getElementById('fr-format-swatches'),
       frFormatStatus: document.getElementById('fr-format-status'),
+      sortModal: document.getElementById('sort-modal'),
+      sortLevelsList: document.getElementById('sort-levels-list'),
+      chartDataModal: document.getElementById('chart-data-modal'),
+      cdCatSelect: document.getElementById('cd-cat-select'),
+      cdValSelect: document.getElementById('cd-val-select'),
+      moveChartModal: document.getElementById('move-chart-modal'),
+      mcRadioNew: document.getElementById('mc-radio-new'),
+      mcRadioObj: document.getElementById('mc-radio-obj'),
+      mcNewNameField: document.getElementById('mc-new-name-field'),
+      mcNewNameValue: document.getElementById('mc-new-name-value'),
+      mcNewNameCursor: document.getElementById('mc-new-name-cursor'),
+      mcObjSelect: document.getElementById('mc-obj-select'),
+      printPreviewModal: document.getElementById('print-preview-modal'),
+      printPaper: document.getElementById('print-paper'),
+      ppOrientBadge: document.getElementById('pp-orient-badge'),
+      btnPpPortrait: document.getElementById('btn-pp-portrait'),
+      btnPpLandscape: document.getElementById('btn-pp-landscape'),
       dialog: document.getElementById('excel-dialog'),
       dialogTitle: document.getElementById('excel-dialog-title'),
       dialogLabel: document.getElementById('excel-dialog-label'),
@@ -213,7 +269,7 @@ export class ExcelDesktopApp {
   }
 
   /* ========================================================================
-     SISTEMA DE ARQUIVOS SIMULADO (localStorage + Migração Segura V3)
+     SISTEMA DE ARQUIVOS SIMULADO (localStorage + Migração Segura V3/V4)
      ======================================================================== */
   loadFiles() {
     const base = {
@@ -250,7 +306,7 @@ export class ExcelDesktopApp {
   }
 
   /** Restaura apenas abas específicas de Exerc_Basico_2016 sem afetar as demais abas ou arquivos */
-  resetExercSheets(sheetIds = []) {
+  resetExercSheets(sheetIds = [], { removeChartSheets = false } = {}) {
     if (!sheetIds.length) return;
     if (!this.files.Exerc_Basico_2016) {
       this.files.Exerc_Basico_2016 = createExercBasicoWorkbook();
@@ -258,6 +314,9 @@ export class ExcelDesktopApp {
 
     const replaceInWb = (wb) => {
       if (!wb || !Array.isArray(wb.sheets)) return;
+      if (removeChartSheets) {
+        wb.sheets = wb.sheets.filter((s) => s.type !== 'chart');
+      }
       for (const id of sheetIds) {
         const fresh = createDefaultExercSheetById(id);
         if (!fresh) continue;
@@ -268,6 +327,9 @@ export class ExcelDesktopApp {
         if (idx >= 0) wb.sheets[idx] = fresh;
         else wb.sheets.push(fresh);
       }
+      if (wb.activeSheetIndex >= wb.sheets.length) {
+        wb.activeSheetIndex = Math.max(0, wb.sheets.length - 1);
+      }
     };
 
     replaceInWb(this.files.Exerc_Basico_2016);
@@ -276,6 +338,7 @@ export class ExcelDesktopApp {
     if (this.workbook && normalizeName(this.workbook.name.replace(/\.xlsx$/i, '')) === 'EXERC_BASICO_2016') {
       replaceInWb(this.workbook);
       this.activeCell = 'A1';
+      this.selectedChartId = null;
       this.selection = { type: 'cell', cells: ['A1'], rangeStart: 'A1', rangeEnd: 'A1', rows: [], cols: [] };
       this.editingTableName = null;
       this.renderAll();
@@ -290,6 +353,12 @@ export class ExcelDesktopApp {
       if (!sheet.tables) sheet.tables = [];
       if (!sheet.colWidthUnits) sheet.colWidthUnits = {};
       if (!sheet.autoFittedCols) sheet.autoFittedCols = [];
+      if (!sheet.charts) sheet.charts = [];
+      if (!sheet.sortSpec) sheet.sortSpec = [];
+      if (!sheet.orientation) sheet.orientation = 'portrait';
+      if (sheet.datasetId === FIXA8_DATASET_ID) {
+        attachVirtualResolver(sheet);
+      }
     }
     return sheet;
   }
@@ -460,6 +529,9 @@ export class ExcelDesktopApp {
         } else if (act === 'salvar-como') {
           this.closeBackstage();
           this.promptSaveAs();
+        } else if (act === 'imprimir') {
+          this.closeBackstage();
+          this.openPrintPreview();
         } else if (act === 'fechar') {
           this.closeBackstage();
           this.closeWorkbook();
@@ -493,6 +565,79 @@ export class ExcelDesktopApp {
       this.renderFindReplaceModal();
       this.inputOverlay?.showKeyboard();
     });
+
+    // V4: Modal Classificar em Múltiplos Níveis
+    document.getElementById('btn-sort-close')?.addEventListener('click', () => this.closeSortModal());
+    document.getElementById('btn-sort-cancel')?.addEventListener('click', () => this.closeSortModal());
+    document.getElementById('btn-sort-add-level')?.addEventListener('click', () => {
+      this.audio?.playClick();
+      this.addSortLevel();
+    });
+    document.getElementById('btn-sort-ok')?.addEventListener('click', () => {
+      this.audio?.playClick();
+      this.confirmSortModal();
+    });
+
+    // V4: Modal Selecionar Dados do Gráfico
+    document.getElementById('btn-cd-close')?.addEventListener('click', () => this.closeChartDataModal());
+    document.getElementById('btn-cd-cancel')?.addEventListener('click', () => this.closeChartDataModal());
+    document.getElementById('btn-cd-ok')?.addEventListener('click', () => {
+      this.audio?.playClick();
+      this.confirmChartDataModal();
+    });
+
+    // V4: Modal Mover Gráfico
+    document.getElementById('btn-mc-close')?.addEventListener('click', () => this.closeMoveChartModal());
+    document.getElementById('btn-mc-cancel')?.addEventListener('click', () => this.closeMoveChartModal());
+    document.getElementById('btn-mc-ok')?.addEventListener('click', () => {
+      this.audio?.playClick();
+      this.confirmMoveChartModal();
+    });
+    this.dom.mcRadioNew?.addEventListener('change', () => {
+      if (!this.moveChartState) return;
+      this.moveChartState.dest = 'new';
+      this.renderMoveChartModal();
+    });
+    this.dom.mcRadioObj?.addEventListener('change', () => {
+      if (!this.moveChartState) return;
+      this.moveChartState.dest = 'object';
+      this.renderMoveChartModal();
+    });
+    this.dom.mcNewNameField?.addEventListener('click', () => {
+      if (!this.moveChartState) return;
+      this.audio?.playClick();
+      this.moveChartState.dest = 'new';
+      this.moveChartState.replaceOnFirst = false;
+      this.renderMoveChartModal();
+      this.inputOverlay?.showKeyboard();
+    });
+
+    // V4: Visualizar Impressão
+    document.getElementById('btn-pp-close')?.addEventListener('click', () => {
+      this.audio?.playClick();
+      this.closePrintPreview();
+    });
+    this.dom.btnPpPortrait?.addEventListener('click', () => {
+      this.audio?.playClick();
+      this.setPageOrientation('portrait');
+      this.renderPrintPreview();
+    });
+    this.dom.btnPpLandscape?.addEventListener('click', () => {
+      this.audio?.playClick();
+      this.setPageOrientation('landscape');
+      this.renderPrintPreview();
+    });
+
+    // V4: Virtual Scrolling com rAF para planilhas grandes (Fixa8 A1:F5117)
+    this.dom.gridViewport?.addEventListener('scroll', () => {
+      const sheet = this.getActiveSheet();
+      if (!sheet || (sheet.rowCount || ROWS_COUNT) <= 100) return;
+      if (this.virtualScrollRaf) return;
+      this.virtualScrollRaf = requestAnimationFrame(() => {
+        this.virtualScrollRaf = null;
+        this.renderVirtualGridRows(sheet);
+      });
+    }, { passive: true });
 
     // Fecha menus suspensos ao clicar fora
     document.addEventListener('pointerdown', (e) => {
@@ -556,6 +701,7 @@ export class ExcelDesktopApp {
     this.renderRibbonBody();
     this.renderFormulaBar();
     this.renderGrid();
+    this.renderCharts();
     this.renderStatusBar();
   }
 
@@ -572,22 +718,37 @@ export class ExcelDesktopApp {
 
   updateContextualTabs() {
     const activeTbl = this.getActiveTable();
-    const tab = this.dom.tabTableDesign;
-    if (!tab) return;
-    if (activeTbl) {
-      tab.classList.remove('hidden');
-    } else {
-      tab.classList.add('hidden');
-      this.editingTableName = null;
-      if (this.activeTab === 'table-design') {
-        this.activeTab = 'inicio';
-        document.querySelectorAll('.ribbon-tab').forEach((t) => {
-          const active = t.getAttribute('data-tab') === 'inicio';
-          t.classList.toggle('active', active);
-          t.setAttribute('aria-selected', String(active));
-        });
+    const tblTab = this.dom.tabTableDesign;
+    if (tblTab) {
+      if (activeTbl) {
+        tblTab.classList.remove('hidden');
+      } else {
+        tblTab.classList.add('hidden');
+        this.editingTableName = null;
+        if (this.activeTab === 'table-design') {
+          this.activeTab = 'inicio';
+        }
       }
     }
+
+    const activeChart = this.getSelectedChart();
+    const chartTab = this.dom.tabChartDesign;
+    if (chartTab) {
+      if (activeChart) {
+        chartTab.classList.remove('hidden');
+      } else {
+        chartTab.classList.add('hidden');
+        if (this.activeTab === 'chart-design') {
+          this.activeTab = 'inicio';
+        }
+      }
+    }
+
+    document.querySelectorAll('.ribbon-tab').forEach((t) => {
+      const active = t.getAttribute('data-tab') === this.activeTab;
+      t.classList.toggle('active', active);
+      t.setAttribute('aria-selected', String(active));
+    });
   }
 
   renderRibbonBody() {
@@ -692,6 +853,12 @@ export class ExcelDesktopApp {
           onClick: (btn) => this.openFormatMenuPopover(btn)
         },
         {
+          label: '↕ Classificar',
+          title: 'Classificar em Múltiplos Níveis (ex.: Vendedor ↑, Valor ↓)',
+          dataAction: 'sort-multi',
+          onClick: () => this.openSortModal()
+        },
+        {
           label: '🔍 Localizar',
           title: 'Localizar e Substituir (Ctrl+U)',
           dataAction: 'find-replace',
@@ -706,18 +873,41 @@ export class ExcelDesktopApp {
           dataAction: 'format-table',
           onClick: (btn) => this.openTableStylePopover(btn)
         },
+        {
+          label: '📊 Colunas Agrupadas',
+          title: 'Inserir Gráfico de Colunas Agrupadas (ex.: Valor × UF)',
+          dataAction: 'insert-chart-col',
+          onClick: () => this.insertClusteredColumnChart()
+        }
+      ]);
+      addGroup([
         { label: '+ Linha Acima', onClick: () => this.insertRowAtSelection('above') },
         { label: '+ Linha Abaixo', onClick: () => this.insertRowAtSelection('below') },
         { label: '+ Coluna', onClick: () => this.insertColAtSelection() },
         { label: '+ Nova Planilha', onClick: () => this.addSheet() }
       ]);
     } else if (this.activeTab === 'layout') {
+      const orientLbl = (sheet?.orientation || 'portrait') === 'landscape' ? 'Paisagem' : 'Retrato';
+      addGroup([
+        {
+          label: `Orientação: ${orientLbl} ▾`,
+          active: sheet?.orientation === 'landscape',
+          title: 'Alternar Orientação da Página (Retrato / Paisagem)',
+          dataAction: 'page-orientation',
+          onClick: (btn) => this.openPageOrientationPopover(btn)
+        },
+        {
+          label: '🖨️ Visualizar Impressão',
+          title: 'Visualizar Impressão da planilha ou gráfico',
+          dataAction: 'print-preview',
+          onClick: () => this.openPrintPreview()
+        }
+      ]);
       addGroup([
         { label: '↕ Altura da Linha', onClick: () => this.promptRowHeight() },
         { label: '↔ Largura da Coluna', onClick: () => this.promptColumnWidth() },
         { label: 'AutoAjuste Coluna', onClick: () => this.autoFitSelectedColumns() },
-        { label: 'Bordas', onClick: () => this.toggleStyle('border') },
-        { label: 'Orientação: Paisagem', onClick: () => this.showToast('Layout configurado para Paisagem.') }
+        { label: 'Bordas', onClick: () => this.toggleStyle('border') }
       ]);
     } else if (this.activeTab === 'formulas') {
       addGroup([
@@ -727,6 +917,31 @@ export class ExcelDesktopApp {
         { label: 'MÍNIMO', onClick: () => this.insertQuickFormula('MÍNIMO') },
         { label: 'SE', onClick: () => this.insertQuickFormula('SE') },
         { label: 'CONT.SE', onClick: () => this.insertQuickFormula('CONT.SE') }
+      ]);
+    } else if (this.activeTab === 'dados') {
+      const tbl = this.getActiveTable() || (sheet?.tables || [])[0] || null;
+      const hasFilters = tbl && (Object.keys(tbl.filters || {}).length > 0 || Object.keys(tbl.numFilters || {}).length > 0);
+      addGroup([
+        {
+          label: '↕ Classificar',
+          title: 'Classificar em Múltiplos Níveis',
+          dataAction: 'sort-multi',
+          onClick: () => this.openSortModal()
+        },
+        {
+          label: 'Formatar como Tabela ▾',
+          title: 'Criar ou alterar estilo de Tabela',
+          dataAction: 'format-table',
+          onClick: (btn) => this.openTableStylePopover(btn)
+        },
+        ...(hasFilters
+          ? [{
+              label: 'Limpar Filtros',
+              title: 'Remover todos os filtros ativos da tabela',
+              dataAction: 'clear-table-filters',
+              onClick: () => this.clearTableFilters(tbl.id)
+            }]
+          : [])
       ]);
     } else if (this.activeTab === 'exibir') {
       addGroup([
@@ -783,8 +998,14 @@ export class ExcelDesktopApp {
       body.appendChild(nameGrp);
 
       // Grupo 2: Ferramentas da Tabela
-      const hasFilters = Object.keys(tbl.filters || {}).length > 0;
+      const hasFilters = Object.keys(tbl.filters || {}).length > 0 || Object.keys(tbl.numFilters || {}).length > 0;
       addGroup([
+        {
+          label: '↕ Classificar',
+          title: 'Classificar tabela em múltiplos níveis',
+          dataAction: 'sort-multi',
+          onClick: () => this.openSortModal()
+        },
         {
           label: 'Converter em Intervalo',
           title: 'Remove a estrutura de tabela mantendo os dados clássicos',
@@ -811,6 +1032,37 @@ export class ExcelDesktopApp {
           onClick: () => this.changeActiveTableStyle(st.id)
         }))
       );
+    } else if (this.activeTab === 'chart-design') {
+      const ch = this.getSelectedChart();
+      if (!ch) return;
+      addGroup([
+        {
+          label: '📊 Selecionar Dados',
+          title: 'Configurar colunas de Categoria (UF) e Valores (Valor)',
+          dataAction: 'chart-select-data',
+          onClick: () => this.openChartDataModal()
+        },
+        {
+          label: '↗ Mover Gráfico',
+          title: 'Mover gráfico para uma Nova Planilha dedicada',
+          dataAction: 'chart-move',
+          onClick: () => this.openMoveChartModal()
+        }
+      ]);
+      addGroup([
+        {
+          label: '🖨️ Visualizar Impressão',
+          title: 'Prévia de impressão do gráfico (Retrato / Paisagem)',
+          dataAction: 'print-preview',
+          onClick: () => this.openPrintPreview()
+        },
+        {
+          label: '🗑 Excluir Gráfico',
+          title: 'Remover gráfico selecionado',
+          dataAction: 'chart-delete',
+          onClick: () => this.deleteSelectedChart()
+        }
+      ]);
     }
   }
 
@@ -837,7 +1089,9 @@ export class ExcelDesktopApp {
     }
     this.dom.namebox.textContent = label;
 
-    const raw = this.isEditing ? this.editBuffer : (sheet?.cells?.[this.activeCell] ?? '');
+    const raw = this.isEditing
+      ? this.editBuffer
+      : (sheet?.datasetId === FIXA8_DATASET_ID ? getVirtualCellRaw(sheet, this.activeCell) : (sheet?.cells?.[this.activeCell] ?? ''));
     this.dom.formulaText.textContent = String(raw).replace(/\n/g, ' ↵ ');
     this.dom.formulaDisplay.classList.toggle('editing', this.isEditing);
     this.dom.formulaCursor.classList.toggle('hidden', !this.isEditing);
@@ -1029,14 +1283,26 @@ export class ExcelDesktopApp {
   renderGrid() {
     if (!this.workbook) {
       this.dom.gridViewport.classList.add('hidden');
+      this.dom.chartSheetView?.classList.add('hidden');
       this.dom.emptyWs.classList.remove('hidden');
       return;
     }
 
-    this.dom.gridViewport.classList.remove('hidden');
+    const sheet = this.getActiveSheet();
     this.dom.emptyWs.classList.add('hidden');
 
-    const sheet = this.getActiveSheet();
+    // Aba dedicada de Gráfico (ex.: Gráfico1 após Mover Gráfico → Nova Planilha)
+    if (sheet?.type === 'chart') {
+      this.dom.gridViewport.classList.add('hidden');
+      this.dom.chartLayer?.classList.add('hidden');
+      this.dom.chartSheetView?.classList.remove('hidden');
+      return;
+    }
+
+    this.dom.chartSheetView?.classList.add('hidden');
+    this.dom.chartLayer?.classList.remove('hidden');
+    this.dom.gridViewport.classList.remove('hidden');
+
     const zoomScale = (sheet.zoom || 100) / 100;
     this.dom.zoomLayer.style.transform = `scale(${zoomScale})`;
 
@@ -1045,29 +1311,6 @@ export class ExcelDesktopApp {
     const selectedColSet = new Set(this.selection.cols);
     const selectedCellSet = new Set(this.selection.cells);
     const autoFillSet = new Set(this.autoFillPreviewCells);
-
-    // Pré-computa linhas ocultas por filtros de tabela + mapa de mesclagens + mapa de tabelas
-    const hiddenRows = this.getHiddenRowsSet(sheet);
-    const { masters: mergeMasters, covered: mergeCovered } = this.buildMergeMaps(sheet);
-    const tableBoundsList = (sheet.tables || [])
-      .map((tbl) => ({ tbl, bounds: this.parseTableBounds(tbl) }))
-      .filter((x) => Boolean(x.bounds));
-
-    const getTableInfo = (r, c) => {
-      for (const item of tableBoundsList) {
-        const b = item.bounds;
-        if (r >= b.minR && r <= b.maxR && c >= b.minC && c <= b.maxC) {
-          return {
-            tbl: item.tbl,
-            bounds: b,
-            styleDef: TABLE_STYLES[item.tbl.style] || TABLE_STYLES['light-5'],
-            isHeader: r === b.minR,
-            isStripe: r > b.minR && (r - b.minR) % 2 === 1
-          };
-        }
-      }
-      return null;
-    };
 
     // THEAD (Canto + A..Z)
     const headTr = document.createElement('tr');
@@ -1078,7 +1321,8 @@ export class ExcelDesktopApp {
     cornerTh.addEventListener('click', () => this.selectAll());
     headTr.appendChild(cornerTh);
 
-    for (let c = 0; c < COLS_COUNT; c++) {
+    const visibleColCount = sheet.datasetId === FIXA8_DATASET_ID ? 10 : COLS_COUNT;
+    for (let c = 0; c < visibleColCount; c++) {
       const th = document.createElement('th');
       const letter = colIndexToLetter(c);
       const isColSel =
@@ -1107,7 +1351,37 @@ export class ExcelDesktopApp {
     this.dom.thead.innerHTML = '';
     this.dom.thead.appendChild(headTr);
 
-    // TBODY (Linhas 1..50)
+    // VIRTUAL SCROLLING PARA PLANILHAS GRANDES (> 100 linhas, ex.: Fixa8 A1:F5117)
+    if ((sheet.rowCount || ROWS_COUNT) > 100 && sheet.datasetId === FIXA8_DATASET_ID) {
+      this.lastVirtualWindow = null;
+      this.renderVirtualGridRows(sheet, true);
+      return;
+    }
+
+    // Pré-computa linhas ocultas por filtros de tabela + mapa de mesclagens + mapa de tabelas
+    const hiddenRows = this.getHiddenRowsSet(sheet);
+    const { masters: mergeMasters, covered: mergeCovered } = this.buildMergeMaps(sheet);
+    const tableBoundsList = (sheet.tables || [])
+      .map((tbl) => ({ tbl, bounds: this.parseTableBounds(tbl) }))
+      .filter((x) => Boolean(x.bounds));
+
+    const getTableInfo = (r, c) => {
+      for (const item of tableBoundsList) {
+        const b = item.bounds;
+        if (r >= b.minR && r <= b.maxR && c >= b.minC && c <= b.maxC) {
+          return {
+            tbl: item.tbl,
+            bounds: b,
+            styleDef: TABLE_STYLES[item.tbl.style] || TABLE_STYLES['light-5'],
+            isHeader: r === b.minR,
+            isStripe: r > b.minR && (r - b.minR) % 2 === 1
+          };
+        }
+      }
+      return null;
+    };
+
+    // TBODY padrão (Linhas 1..50)
     const frag = document.createDocumentFragment();
     for (let r = 1; r <= ROWS_COUNT; r++) {
       const tr = document.createElement('tr');
@@ -1203,7 +1477,6 @@ export class ExcelDesktopApp {
         if (style.rotate === 'up') td.classList.add('rotate-up');
         else if (style.rotate === 'down') td.classList.add('rotate-down');
 
-        // Aplica tema da Tabela (sem sobrescrever cor explícita da célula, ex.: Azul Claro da substituição!)
         if (tblInfo) {
           const stDef = tblInfo.styleDef;
           if (tblInfo.isHeader) {
@@ -1251,11 +1524,10 @@ export class ExcelDesktopApp {
         textSpan.textContent = display;
         inner.appendChild(textSpan);
 
-        // Botão de Filtro no cabeçalho de colunas de Tabela
         if (tblInfo?.isHeader) {
           const fBtn = document.createElement('button');
           fBtn.type = 'button';
-          const isFiltered = Array.isArray(tblInfo.tbl.filters?.[c]);
+          const isFiltered = Array.isArray(tblInfo.tbl.filters?.[c]) || Boolean(tblInfo.tbl.numFilters?.[c]);
           fBtn.className = `xl-filter-btn ${isFiltered ? 'is-filtered' : ''}`;
           fBtn.setAttribute('data-filter-table', tblInfo.tbl.id);
           fBtn.setAttribute('data-filter-col', String(c));
@@ -1271,7 +1543,6 @@ export class ExcelDesktopApp {
 
         td.appendChild(inner);
 
-        // Alça tátil: verde (Seleção de Intervalo) ou âmbar (AutoFill)
         if (isActiveCell) {
           const handle = document.createElement('span');
           handle.className = `xl-range-handle ${this.autoFillMode ? 'is-autofill' : ''}`;
@@ -1307,6 +1578,154 @@ export class ExcelDesktopApp {
     this.dom.tbody.appendChild(frag);
   }
 
+  /** Renderizador virtualizado de 60fps para Fixa8 (A1:F5117): mantém < 40 TRs no DOM! */
+  renderVirtualGridRows(sheet, force = false) {
+    const view = computeVirtualSheetView(sheet);
+    if (!view) return;
+
+    const visibleRows = view.visibleDisplayRows; // [1, 2, ... 5117] ou filtrado (ex.: 19 linhas)
+    const totalCount = visibleRows.length;
+    const visualH = Math.max(22, Math.round((sheet.defaultRowHeight || 20) * 1.15));
+    const zoomScale = (sheet.zoom || 100) / 100;
+    const vp = this.dom.gridViewport;
+    const scrollTop = (vp?.scrollTop || 0) / zoomScale;
+    const vpHeight = (vp?.clientHeight || 240) / zoomScale;
+
+    const BUFFER = 7;
+    const firstIdx = Math.max(0, Math.floor(scrollTop / visualH) - BUFFER);
+    const visibleCount = Math.ceil(vpHeight / visualH) + BUFFER * 2;
+    const lastIdx = Math.min(totalCount - 1, firstIdx + visibleCount);
+
+    // Sempre inclui a linha 1 (cabeçalho da tabela) quando o usuário está no topo ou janela inclui 0
+    const winKey = `${firstIdx}:${lastIdx}:${totalCount}`;
+    if (!force && this.lastVirtualWindow === winKey) return;
+    this.lastVirtualWindow = winKey;
+
+    const tbl = (sheet.tables || [])[0] || null;
+    const tblStyle = tbl ? (TABLE_STYLES[tbl.style] || TABLE_STYLES['light-2']) : null;
+    const tblBounds = tbl ? this.parseTableBounds(tbl) : null;
+    const activeRef = parseCellRef(this.activeCell);
+    const selectedColSet = new Set(this.selection.cols);
+    const selectedRowSet = new Set(this.selection.rows);
+    const visibleColCount = 10;
+
+    const frag = document.createDocumentFragment();
+
+    // Spacer superior
+    if (firstIdx > 0) {
+      const topTr = document.createElement('tr');
+      topTr.className = 'xl-vspacer';
+      const topTd = document.createElement('td');
+      topTd.colSpan = visibleColCount + 1;
+      topTd.style.height = `${firstIdx * visualH}px`;
+      topTr.appendChild(topTd);
+      frag.appendChild(topTr);
+    }
+
+    for (let idx = firstIdx; idx <= lastIdx; idx++) {
+      const r = visibleRows[idx];
+      const tr = document.createElement('tr');
+      tr.style.height = `${visualH}px`;
+      tr.setAttribute('data-xl-row-tr', String(r));
+
+      const isRowSel =
+        this.selection.type === 'all' ||
+        selectedRowSet.has(r) ||
+        (this.selection.type === 'cell' && activeRef?.row === r);
+
+      const rTh = document.createElement('th');
+      rTh.className = `xl-row-hdr ${isRowSel ? 'selected' : ''}`;
+      rTh.textContent = String(r);
+      rTh.setAttribute('data-xl-row', String(r));
+      rTh.addEventListener('click', (e) => this.handleRowHeaderClick(r, e));
+      tr.appendChild(rTh);
+
+      for (let c = 0; c < visibleColCount; c++) {
+        const cellId = `${colIndexToLetter(c)}${r}`;
+        const td = document.createElement('td');
+        td.className = 'xl-cell';
+        td.setAttribute('data-xl-cell', cellId);
+        const w = sheet.colWidths?.[c] || 88;
+        td.style.width = `${w}px`;
+        td.style.minWidth = `${w}px`;
+        td.style.height = `${visualH}px`;
+
+        const rawVal = getVirtualCellRaw(sheet, cellId);
+        const isTblCell = tblBounds && r >= tblBounds.minR && r <= tblBounds.maxR && c >= tblBounds.minC && c <= tblBounds.maxC;
+        const isHeader = isTblCell && r === tblBounds.minR;
+        const isStripe = isTblCell && r > tblBounds.minR && (idx % 2 === 1);
+        const isNum = c === 2 && r > 1 && rawVal !== '';
+        const display = isNum ? `R$ ${rawVal}` : String(rawVal ?? '');
+
+        if (isNum) td.classList.add('is-num');
+        if (isTblCell && tblStyle) {
+          if (isHeader) {
+            td.classList.add('xl-tbl-header');
+            td.style.background = tblStyle.headerBg;
+            td.style.borderTop = `2px solid ${tblStyle.headerBorder}`;
+            td.style.borderBottom = `2px solid ${tblStyle.headerBorder}`;
+          } else {
+            td.style.background = isStripe ? tblStyle.stripeBg : tblStyle.baseBg;
+            td.style.borderBottomColor = tblStyle.borderColor;
+          }
+        }
+
+        const isActiveCell = cellId === this.activeCell && this.selection.type !== 'all';
+        if (isActiveCell) td.classList.add('is-active');
+        else if (selectedColSet.has(c) || selectedRowSet.has(r) || this.selection.type === 'all') {
+          td.classList.add('in-selection');
+        }
+
+        const inner = document.createElement('div');
+        inner.className = 'xl-cell-inner';
+        if (r === 1) inner.style.fontWeight = '700';
+        if (isHeader && tblStyle) inner.style.color = tblStyle.headerColor;
+
+        const textSpan = document.createElement('span');
+        textSpan.className = 'xl-cell-text';
+        textSpan.textContent = display;
+        inner.appendChild(textSpan);
+
+        if (isHeader && tbl) {
+          const fBtn = document.createElement('button');
+          fBtn.type = 'button';
+          const isFiltered = Array.isArray(tbl.filters?.[c]) || Boolean(tbl.numFilters?.[c]);
+          fBtn.className = `xl-filter-btn ${isFiltered ? 'is-filtered' : ''}`;
+          fBtn.setAttribute('data-filter-table', tbl.id);
+          fBtn.setAttribute('data-filter-col', String(c));
+          fBtn.title = isFiltered ? `Filtro ativo em ${display}` : `Filtrar coluna ${display}`;
+          fBtn.textContent = '▾';
+          fBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            this.audio?.playClick();
+            this.openTableFilterPopover(tbl, c, fBtn);
+          });
+          inner.appendChild(fBtn);
+        }
+
+        td.appendChild(inner);
+        td.addEventListener('click', (e) => this.handleCellClick(cellId, e));
+        tr.appendChild(td);
+      }
+      frag.appendChild(tr);
+    }
+
+    // Spacer inferior
+    const remaining = totalCount - 1 - lastIdx;
+    if (remaining > 0) {
+      const botTr = document.createElement('tr');
+      botTr.className = 'xl-vspacer';
+      const botTd = document.createElement('td');
+      botTd.colSpan = visibleColCount + 1;
+      botTd.style.height = `${remaining * visualH}px`;
+      botTr.appendChild(botTd);
+      frag.appendChild(botTr);
+    }
+
+    this.dom.tbody.innerHTML = '';
+    this.dom.tbody.appendChild(frag);
+  }
+
   renderStatusBar() {
     this.dom.sheetTabs.innerHTML = '';
     if (!this.workbook) {
@@ -1322,7 +1741,7 @@ export class ExcelDesktopApp {
       btn.type = 'button';
       btn.role = 'tab';
       btn.className = `xl-sheet-tab ${idx === this.workbook.activeSheetIndex ? 'active' : ''}`;
-      btn.textContent = sh.name;
+      btn.textContent = sh.type === 'chart' ? `📊 ${sh.name}` : sh.name;
       btn.setAttribute('data-xl-sheet', sh.name);
       btn.addEventListener('click', () => this.switchSheet(idx));
       btn.addEventListener('contextmenu', (e) => {
@@ -1342,7 +1761,17 @@ export class ExcelDesktopApp {
     this.dom.zoomValue.textContent = `${z}%`;
 
     // Resumo inteligente na Barra de Status
-    if (this.selection.type === 'rows' && this.selection.rows.length > 0) {
+    if (sheet?.type === 'chart') {
+      const orient = sheet.orientation === 'landscape' ? 'Paisagem' : 'Retrato';
+      this.dom.selectionSummary.textContent = `Aba de Gráfico · ${orient}`;
+    } else if (sheet?.datasetId === FIXA8_DATASET_ID) {
+      const view = computeVirtualSheetView(sheet);
+      const shown = Math.max(0, (view?.visibleDisplayRows?.length || 1) - 1);
+      const total = FIXA8_TOTAL_ROWS - 1;
+      this.dom.selectionSummary.textContent = shown < total
+        ? `${shown} de ${total.toLocaleString('pt-BR')} registros`
+        : `${FIXA8_TOTAL_ROWS.toLocaleString('pt-BR')} linhas (Virtual)`;
+    } else if (this.selection.type === 'rows' && this.selection.rows.length > 0) {
       this.dom.selectionSummary.textContent = `${this.selection.rows.length} linha(s) · Alt: ${sheet.rowHeights?.[this.selection.rows[0]] ?? sheet.defaultRowHeight}`;
     } else if (this.selection.type === 'cols' && this.selection.cols.length > 0) {
       const c0 = this.selection.cols[0];
@@ -1378,6 +1807,9 @@ export class ExcelDesktopApp {
     if (!this.workbook) return;
     this.closeRibbonPopover();
     if (this.editingTableName) this.commitTableNameEdit();
+    if (this.selectedChartId) {
+      this.selectedChartId = null;
+    }
 
     // Se estiver montando fórmula (=...), tocar na célula insere referência
     if (this.isEditing && this.editBuffer.trim().startsWith('=')) {
@@ -1540,6 +1972,43 @@ export class ExcelDesktopApp {
       return;
     }
 
+    // 2.5) Se o modal Mover Gráfico está aberto
+    if (this.moveChartState) {
+      if (key === 'Escape') {
+        this.closeMoveChartModal();
+      } else if (key === 'Enter') {
+        this.confirmMoveChartModal();
+      } else if (this.moveChartState.dest === 'new') {
+        if (key === 'Backspace') {
+          this.moveChartState.replaceOnFirst = false;
+          this.moveChartState.newName = this.moveChartState.newName.slice(0, -1);
+          this.renderMoveChartModal();
+        } else if (key.length === 1 && !ctrl && !alt) {
+          if (this.moveChartState.replaceOnFirst) {
+            this.moveChartState.newName = key;
+            this.moveChartState.replaceOnFirst = false;
+          } else {
+            this.moveChartState.newName += key;
+          }
+          this.renderMoveChartModal();
+        }
+      }
+      return;
+    }
+
+    if (this.sortModalState && key === 'Escape') {
+      this.closeSortModal();
+      return;
+    }
+    if (this.chartDataState && key === 'Escape') {
+      this.closeChartDataModal();
+      return;
+    }
+    if (this.printPreviewOpen && key === 'Escape') {
+      this.closePrintPreview();
+      return;
+    }
+
     // 3) Se estiver editando o Nome da Tabela inline na guia Design da Tabela
     if (this.editingTableName) {
       if (key === 'Escape') {
@@ -1594,6 +2063,7 @@ export class ExcelDesktopApp {
       if (k === 'x') return this.cutSelection();
       if (k === 'v') return this.pasteSelection();
       if (k === 'u' || k === 'h' || k === 'l') return this.openFindReplace();
+      if (k === 'p') return this.openPrintPreview();
       if (key === 'Home') return this.jumpToCell('A1');
       if (key === 'End') return this.jumpToLastUsedCell();
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key)) {
@@ -1675,8 +2145,12 @@ export class ExcelDesktopApp {
   startCellEditing(preserveExisting = true) {
     if (!this.workbook) return;
     const sheet = this.getActiveSheet();
+    if (sheet?.type === 'chart') return;
     this.isEditing = true;
-    this.editBuffer = preserveExisting ? String(sheet?.cells?.[this.activeCell] ?? '') : '';
+    const existing = sheet?.datasetId === FIXA8_DATASET_ID
+      ? getVirtualCellRaw(sheet, this.activeCell)
+      : (sheet?.cells?.[this.activeCell] ?? '');
+    this.editBuffer = preserveExisting ? String(existing ?? '') : '';
     this.renderFormulaBar();
   }
 
@@ -1691,9 +2165,14 @@ export class ExcelDesktopApp {
     if (!this.isEditing || !this.workbook) return;
     this.pushUndo();
     const sheet = this.getActiveSheet();
-    sheet.cells[this.activeCell] = this.editBuffer;
-    if (this.editBuffer.includes('\n')) {
-      sheet.styles[this.activeCell] = { ...(sheet.styles[this.activeCell] || {}), wrap: true };
+    if (sheet.datasetId === FIXA8_DATASET_ID) {
+      if (!sheet.cellOverrides) sheet.cellOverrides = {};
+      sheet.cellOverrides[this.activeCell] = this.editBuffer;
+    } else {
+      sheet.cells[this.activeCell] = this.editBuffer;
+      if (this.editBuffer.includes('\n')) {
+        sheet.styles[this.activeCell] = { ...(sheet.styles[this.activeCell] || {}), wrap: true };
+      }
     }
     this.isEditing = false;
     this.editBuffer = '';
@@ -2093,12 +2572,19 @@ export class ExcelDesktopApp {
     this.editingTableName = null;
     this.closeRibbonPopover();
     this.closeFindReplace();
+    this.closeSortModal();
+    this.closeChartDataModal();
+    this.closeMoveChartModal();
+    this.closePrintPreview();
     this.audio?.playClick();
     this.workbook.activeSheetIndex = idx;
+    const nextSheet = this.getActiveSheet();
+    this.selectedChartId = nextSheet?.type === 'chart' && nextSheet.chart ? nextSheet.chart.id : null;
     this.activeCell = 'A1';
     this.selection = { type: 'cell', cells: ['A1'], rangeStart: 'A1', rangeEnd: 'A1', rows: [], cols: [] };
+    if (this.dom.gridViewport) this.dom.gridViewport.scrollTop = 0;
     this.renderAll();
-    this.notifyChallenges({ type: 'switch_sheet', sheetName: this.getActiveSheet().name });
+    this.notifyChallenges({ type: 'switch_sheet', sheetName: nextSheet.name });
   }
 
   addSheet() {
@@ -2109,6 +2595,7 @@ export class ExcelDesktopApp {
       id: `sheet_${Date.now()}`,
       name: `Planilha${num}`,
       zoom: 100,
+      orientation: 'portrait',
       defaultRowHeight: 20,
       rowHeights: {},
       colWidths: {},
@@ -2117,9 +2604,12 @@ export class ExcelDesktopApp {
       styles: {},
       merges: [],
       tables: [],
+      charts: [],
+      sortSpec: [],
       autoFittedCols: []
     });
     this.workbook.activeSheetIndex = this.workbook.sheets.length - 1;
+    this.selectedChartId = null;
     this.isDirty = true;
     this.renderAll();
   }
@@ -2365,8 +2855,13 @@ export class ExcelDesktopApp {
     this.isEditing = false;
     this.isDirty = false;
     this.editingTableName = null;
+    this.selectedChartId = null;
     this.closeRibbonPopover();
     this.closeFindReplace();
+    this.closeSortModal();
+    this.closeChartDataModal();
+    this.closeMoveChartModal();
+    this.closePrintPreview();
     this.renderAll();
     this.showToast(`"${closedName}.xlsx" fechado.`);
     this.notifyChallenges({ type: 'close_workbook', fileName: closedName });
@@ -2581,11 +3076,19 @@ export class ExcelDesktopApp {
   detectContiguousRange(cellId, sheet) {
     const start = parseCellRef(cellId);
     if (!start || !sheet) return null;
+
+    // Fast-path O(1) para abas virtualizadas como Fixa8 (A1:F5117)!
+    if (sheet.datasetId === FIXA8_DATASET_ID) {
+      if (start.col >= 0 && start.col <= 5 && start.row >= 1 && start.row <= FIXA8_TOTAL_ROWS) {
+        return `A1:F${FIXA8_TOTAL_ROWS}`;
+      }
+      return null;
+    }
+
     const hasVal = (c, r) => String(sheet.cells?.[`${colIndexToLetter(c)}${r}`] ?? '').trim() !== '';
 
     if (!hasVal(start.col, start.row)) return null;
 
-    // Expande retângulo enquanto houver células adjacentes preenchidas na borda
     let minC = start.col;
     let maxC = start.col;
     let minR = start.row;
@@ -2661,7 +3164,8 @@ export class ExcelDesktopApp {
       name: `Tabela${nextNum}`,
       range: rangeStr,
       style: stDef.id,
-      filters: {}
+      filters: {},
+      numFilters: {}
     };
     sheet.tables.push(tbl);
     this.isDirty = true;
@@ -2720,7 +3224,6 @@ export class ExcelDesktopApp {
     this.pushUndo();
     const b = this.parseTableBounds(tbl);
     const stDef = TABLE_STYLES[tbl.style] || TABLE_STYLES['light-5'];
-    // Mantém visual clássico sutil no cabeçalho após converter
     if (b) {
       for (let c = b.minC; c <= b.maxC; c++) {
         const hid = `${colIndexToLetter(c)}${b.minR}`;
@@ -2744,13 +3247,17 @@ export class ExcelDesktopApp {
 
   getHiddenRowsSet(sheet) {
     const hidden = new Set();
+    if (sheet?.datasetId === FIXA8_DATASET_ID) return hidden; // Virtual view filtra diretamente!
     for (const tbl of sheet?.tables || []) {
       const filters = tbl.filters || {};
+      const numFilters = tbl.numFilters || {};
       const activeCols = Object.keys(filters).filter((k) => Array.isArray(filters[k]));
-      if (activeCols.length === 0) continue;
+      const activeNumCols = Object.keys(numFilters).filter((k) => numFilters[k] && typeof numFilters[k].value === 'number');
+      if (activeCols.length === 0 && activeNumCols.length === 0) continue;
       const b = this.parseTableBounds(tbl);
       if (!b) continue;
       for (let r = b.minR + 1; r <= b.maxR; r++) {
+        let hide = false;
         for (const colKey of activeCols) {
           const colIdx = parseInt(colKey, 10);
           const allowedNorm = new Set(filters[colKey].map((v) => normalizeName(v)));
@@ -2758,10 +3265,25 @@ export class ExcelDesktopApp {
           const ev = evaluateCell(id, sheet);
           const cellVal = ev.ok ? String(ev.value ?? '') : String(sheet.cells?.[id] ?? '');
           if (!allowedNorm.has(normalizeName(cellVal))) {
-            hidden.add(r);
+            hide = true;
             break;
           }
         }
+        if (!hide) {
+          for (const colKey of activeNumCols) {
+            const colIdx = parseInt(colKey, 10);
+            const id = `${colIndexToLetter(colIdx)}${r}`;
+            const ev = evaluateCell(id, sheet);
+            const numVal = ev.ok
+              ? (typeof ev.value === 'number' ? ev.value : parsePtBrNumber(ev.value))
+              : NaN;
+            if (!matchesNumericFilter(numVal, numFilters[colKey])) {
+              hide = true;
+              break;
+            }
+          }
+        }
+        if (hide) hidden.add(r);
       }
     }
     return hidden;
@@ -2773,6 +3295,7 @@ export class ExcelDesktopApp {
     if (!tbl) return;
     this.pushUndo();
     tbl.filters = {};
+    tbl.numFilters = {};
     this.isDirty = true;
     this.renderAll();
     this.showToast('Filtros da tabela limpos.');
@@ -3024,18 +3547,34 @@ export class ExcelDesktopApp {
     const b = this.parseTableBounds(tbl);
     if (!sheet || !b) return;
 
-    const headerLabel = sheet.cells?.[`${colIndexToLetter(colIdx)}${b.minR}`] || colIndexToLetter(colIdx);
-    const uniqueVals = [];
-    const seen = new Set();
-    for (let r = b.minR + 1; r <= b.maxR; r++) {
-      const id = `${colIndexToLetter(colIdx)}${r}`;
-      const ev = evaluateCell(id, sheet);
-      const val = ev.ok ? String(ev.value ?? '') : String(sheet.cells?.[id] ?? '');
-      const key = normalizeName(val);
-      if (!seen.has(key)) {
-        seen.add(key);
-        uniqueVals.push(val);
+    const isVirtual = sheet.datasetId === FIXA8_DATASET_ID;
+    const headerLabel = isVirtual
+      ? getVirtualCellRaw(sheet, `${colIndexToLetter(colIdx)}1`)
+      : (sheet.cells?.[`${colIndexToLetter(colIdx)}${b.minR}`] || colIndexToLetter(colIdx));
+
+    let uniqueVals = [];
+    let isNumericCol = false;
+
+    if (isVirtual) {
+      uniqueVals = getVirtualColumnUniqueValues(sheet, colIdx, 50);
+      isNumericCol = colIdx === 2;
+    } else {
+      const seen = new Set();
+      let numSample = 0;
+      for (let r = b.minR + 1; r <= b.maxR; r++) {
+        const id = `${colIndexToLetter(colIdx)}${r}`;
+        const ev = evaluateCell(id, sheet);
+        const val = ev.ok ? String(ev.value ?? '') : String(sheet.cells?.[id] ?? '');
+        const key = normalizeName(val);
+        if (!seen.has(key)) {
+          seen.add(key);
+          uniqueVals.push(val);
+        }
+        const n = parsePtBrNumber(val);
+        if (!Number.isNaN(n)) numSample++;
       }
+      const totalRows = Math.max(1, b.maxR - b.minR);
+      isNumericCol = numSample / totalRows >= 0.6;
     }
 
     const currentAllowed = Array.isArray(tbl.filters?.[colIdx])
@@ -3046,17 +3585,73 @@ export class ExcelDesktopApp {
       uniqueVals.filter((v) => (!currentAllowed ? true : currentAllowed.has(normalizeName(v))))
     );
 
+    const activeNumFilter = tbl.numFilters?.[colIdx] || null;
+
     this.showRibbonPopover(anchorEl, (pop) => {
       const title = document.createElement('div');
       title.className = 'rp-title';
       title.textContent = `Filtrar: ${headerLabel}`;
       pop.appendChild(title);
 
+      // Seção Filtros de Número para colunas numéricas (ex.: Valor > 8.500.200,93)
+      if (isNumericCol) {
+        const nfBtn = document.createElement('button');
+        nfBtn.type = 'button';
+        nfBtn.className = `rp-num-filter-btn ${activeNumFilter ? 'active' : ''}`;
+        nfBtn.setAttribute('data-open-num-filters', 'true');
+        nfBtn.innerHTML = `<span>Filtros de Número${activeNumFilter ? ` (${activeNumFilter.op === 'gt' ? '>' : activeNumFilter.op === 'lt' ? '<' : '='} ${activeNumFilter.raw})` : ''}</span><span>▸</span>`;
+        pop.appendChild(nfBtn);
+
+        const nfPanel = document.createElement('div');
+        nfPanel.className = 'rp-num-panel hidden';
+        const ops = [
+          { op: 'gt', label: 'É Maior do que...' },
+          { op: 'gte', label: 'É Maior ou Igual a...' },
+          { op: 'lt', label: 'É Menor do que...' },
+          { op: 'eq', label: 'É Igual a...' }
+        ];
+        for (const item of ops) {
+          const ob = document.createElement('button');
+          ob.type = 'button';
+          ob.className = 'rp-item';
+          ob.setAttribute('data-num-filter-op', item.op);
+          ob.textContent = item.label;
+          ob.addEventListener('click', () => {
+            this.audio?.playClick();
+            this.closeRibbonPopover();
+            this.promptNumericFilter(tbl, colIdx, headerLabel, item.op, item.label);
+          });
+          nfPanel.appendChild(ob);
+        }
+        if (activeNumFilter) {
+          const clrNf = document.createElement('button');
+          clrNf.type = 'button';
+          clrNf.className = 'rp-item';
+          clrNf.textContent = '✕ Limpar Filtro Numérico';
+          clrNf.addEventListener('click', () => {
+            this.audio?.playClick();
+            this.pushUndo();
+            delete tbl.numFilters[colIdx];
+            this.closeRibbonPopover();
+            this.isDirty = true;
+            this.renderAll();
+            this.notifyChallenges({ type: 'table_filter', tableName: tbl.name, col: colIdx, numFilter: null });
+          });
+          nfPanel.appendChild(clrNf);
+        }
+        pop.appendChild(nfPanel);
+
+        nfBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.audio?.playClick();
+          nfPanel.classList.toggle('hidden');
+        });
+      }
+
       const list = document.createElement('div');
       list.className = 'rp-filter-list';
 
       const checkboxes = [];
-      // Selecionar Tudo
       const allRow = document.createElement('label');
       allRow.className = 'rp-filter-row';
       const allCb = document.createElement('input');
@@ -3107,8 +3702,10 @@ export class ExcelDesktopApp {
         this.audio?.playClick();
         this.pushUndo();
         if (tbl.filters) delete tbl.filters[colIdx];
+        if (tbl.numFilters) delete tbl.numFilters[colIdx];
         this.closeRibbonPopover();
         this.isDirty = true;
+        if (this.dom.gridViewport) this.dom.gridViewport.scrollTop = 0;
         this.renderAll();
         this.notifyChallenges({ type: 'table_filter', tableName: tbl.name, col: colIdx, values: null });
       });
@@ -3129,6 +3726,7 @@ export class ExcelDesktopApp {
         }
         this.closeRibbonPopover();
         this.isDirty = true;
+        if (this.dom.gridViewport) this.dom.gridViewport.scrollTop = 0;
         this.renderAll();
         const chosen = tbl.filters[colIdx] ? tbl.filters[colIdx].join(', ') : 'Todos';
         this.showToast(`Filtro "${headerLabel}": ${chosen}`);
@@ -3139,6 +3737,616 @@ export class ExcelDesktopApp {
       actions.appendChild(btnOk);
       pop.appendChild(actions);
     });
+  }
+
+  promptNumericFilter(tbl, colIdx, headerLabel, op, opLabel) {
+    const existing = tbl.numFilters?.[colIdx];
+    this.openDialog({
+      title: `Filtro de Número — ${opLabel}`,
+      label: `Mostrar linhas onde "${headerLabel}" ${opLabel.toLowerCase()}`,
+      initialValue: existing?.op === op ? existing.raw : '',
+      hint: 'Digite no mini-teclado em formato PT-BR (ex.: 8.500.200,93) e pressione ENTER.',
+      numericOnly: true,
+      onConfirm: (val) => {
+        const parsed = parsePtBrNumber(val);
+        if (Number.isNaN(parsed)) {
+          this.audio?.playError();
+          this.showToast('Informe um número válido (ex.: 8.500.200,93).');
+          return;
+        }
+        this.pushUndo();
+        if (!tbl.numFilters) tbl.numFilters = {};
+        tbl.numFilters[colIdx] = { op, value: parsed, raw: val.trim() };
+        this.isDirty = true;
+        if (this.dom.gridViewport) this.dom.gridViewport.scrollTop = 0;
+        this.renderAll();
+        this.showToast(`Filtro numérico aplicado: ${headerLabel} ${op === 'gt' ? '>' : op === 'lt' ? '<' : '='} ${val.trim()}`);
+        this.notifyChallenges({ type: 'table_filter', tableName: tbl.name, col: colIdx, numFilter: tbl.numFilters[colIdx] });
+      }
+    });
+  }
+
+  /* ========================================================================
+     V4: CLASSIFICAÇÃO EM MÚLTIPLOS NÍVEIS (MULTI-LEVEL SORT)
+     ======================================================================== */
+  openSortModal() {
+    if (!this.workbook) return;
+    const sheet = this.getActiveSheet();
+    if (!sheet || sheet.type === 'chart') return;
+    this.closeRibbonPopover();
+    this.closeContextMenu();
+
+    const cols = detectSheetColumns(sheet);
+    if (!cols.length) {
+      this.audio?.playError();
+      this.showToast('Nenhum cabeçalho de coluna encontrado para classificar.');
+      return;
+    }
+
+    const existing = Array.isArray(sheet.sortSpec) && sheet.sortSpec.length > 0
+      ? sheet.sortSpec.map((l) => ({ col: Number(l.col), dir: l.dir === 'desc' ? 'desc' : 'asc' }))
+      : [{ col: cols[0].colIdx, dir: 'asc' }];
+
+    this.sortModalState = { columns: cols, levels: existing };
+    this.dom.sortModal?.classList.remove('hidden');
+    this.renderSortLevels();
+  }
+
+  closeSortModal() {
+    this.sortModalState = null;
+    this.dom.sortModal?.classList.add('hidden');
+  }
+
+  addSortLevel() {
+    if (!this.sortModalState) return;
+    const used = new Set(this.sortModalState.levels.map((l) => l.col));
+    const nextCol =
+      this.sortModalState.columns.find((c) => !used.has(c.colIdx) && c.isNumeric) ||
+      this.sortModalState.columns.find((c) => !used.has(c.colIdx)) ||
+      this.sortModalState.columns[0];
+    this.sortModalState.levels.push({
+      col: nextCol.colIdx,
+      dir: nextCol.isNumeric ? 'desc' : 'asc'
+    });
+    this.renderSortLevels();
+  }
+
+  renderSortLevels() {
+    const list = this.dom.sortLevelsList;
+    if (!list || !this.sortModalState) return;
+    list.innerHTML = '';
+
+    const { columns, levels } = this.sortModalState;
+    levels.forEach((lvl, idx) => {
+      const row = document.createElement('div');
+      row.className = 'sort-level-row';
+      row.setAttribute('data-sort-level', String(idx));
+
+      const lbl = document.createElement('span');
+      lbl.className = 'sort-level-lbl';
+      lbl.textContent = idx === 0 ? 'Classificar:' : 'E depois por:';
+
+      const colSel = document.createElement('select');
+      colSel.className = 'v4-select';
+      colSel.setAttribute('data-sort-col', String(idx));
+      for (const c of columns) {
+        const opt = document.createElement('option');
+        opt.value = String(c.colIdx);
+        opt.textContent = c.label;
+        if (c.colIdx === lvl.col) opt.selected = true;
+        colSel.appendChild(opt);
+      }
+
+      const chosenCol = columns.find((c) => c.colIdx === lvl.col) || columns[0];
+      const dirSel = document.createElement('select');
+      dirSel.className = 'v4-select';
+      dirSel.setAttribute('data-sort-dir', String(idx));
+      const dirOpts = chosenCol.isNumeric
+        ? [
+            { val: 'asc', text: 'Menor para o Maior' },
+            { val: 'desc', text: 'Maior para o Menor' }
+          ]
+        : [
+            { val: 'asc', text: 'A a Z (Crescente)' },
+            { val: 'desc', text: 'Z a A (Decrescente)' }
+          ];
+      for (const d of dirOpts) {
+        const opt = document.createElement('option');
+        opt.value = d.val;
+        opt.textContent = d.text;
+        if (d.val === lvl.dir) opt.selected = true;
+        dirSel.appendChild(opt);
+      }
+
+      colSel.addEventListener('change', () => {
+        lvl.col = parseInt(colSel.value, 10);
+        this.renderSortLevels();
+      });
+      dirSel.addEventListener('change', () => {
+        lvl.dir = dirSel.value;
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'sort-del-btn';
+      delBtn.textContent = '×';
+      delBtn.title = 'Remover nível';
+      delBtn.disabled = levels.length <= 1;
+      delBtn.style.opacity = levels.length <= 1 ? '0.35' : '1';
+      delBtn.addEventListener('click', () => {
+        if (levels.length <= 1) return;
+        this.audio?.playClick();
+        levels.splice(idx, 1);
+        this.renderSortLevels();
+      });
+
+      row.appendChild(lbl);
+      row.appendChild(colSel);
+      row.appendChild(dirSel);
+      row.appendChild(delBtn);
+      list.appendChild(row);
+    });
+  }
+
+  confirmSortModal() {
+    if (!this.sortModalState) return;
+    const levels = this.sortModalState.levels.map((l) => ({ col: Number(l.col), dir: l.dir }));
+    const columns = this.sortModalState.columns;
+    this.closeSortModal();
+    this.applyMultiLevelSort(levels, columns);
+  }
+
+  applyMultiLevelSort(levels, columns = null) {
+    const sheet = this.getActiveSheet();
+    if (!sheet || !levels.length) return;
+
+    this.pushUndo();
+    sheet.sortSpec = deepClone(levels);
+
+    // Se NÃO for virtualizada (Fixa8 reordena via computeVirtualSheetView em < 5ms!), reordena fisicamente as linhas!
+    if (sheet.datasetId !== FIXA8_DATASET_ID) {
+      const tbl = this.getActiveTable() || (sheet.tables || [])[0] || null;
+      const b = tbl ? this.parseTableBounds(tbl) : null;
+      const minC = b ? b.minC : 0;
+      const maxC = b ? b.maxC : 10;
+      const startRow = b ? b.minR + 1 : 2;
+      let endRow = b ? b.maxR : 2;
+      if (!b) {
+        for (let r = 2; r <= ROWS_COUNT; r++) {
+          let hasData = false;
+          for (let c = minC; c <= maxC; c++) {
+            if (String(sheet.cells?.[`${colIndexToLetter(c)}${r}`] ?? '').trim() !== '') {
+              hasData = true;
+              break;
+            }
+          }
+          if (hasData) endRow = r;
+        }
+      }
+
+      const rowObjs = [];
+      for (let r = startRow; r <= endRow; r++) {
+        const vals = {};
+        const styles = {};
+        for (let c = minC; c <= maxC; c++) {
+          const id = `${colIndexToLetter(c)}${r}`;
+          if (sheet.cells[id] !== undefined) vals[c] = sheet.cells[id];
+          if (sheet.styles[id] !== undefined) styles[c] = sheet.styles[id];
+        }
+        rowObjs.push({ origR: r, vals, styles });
+      }
+
+      const colMeta = columns || detectSheetColumns(sheet);
+      const isNumMap = new Map(colMeta.map((c) => [c.colIdx, c.isNumeric]));
+
+      rowObjs.sort((a, bRow) => {
+        for (const lvl of levels) {
+          const dir = lvl.dir === 'desc' ? -1 : 1;
+          const va = a.vals[lvl.col] ?? '';
+          const vb = bRow.vals[lvl.col] ?? '';
+          let cmp = 0;
+          if (isNumMap.get(lvl.col)) {
+            const na = parsePtBrNumber(va);
+            const nb = parsePtBrNumber(vb);
+            cmp = (Number.isNaN(na) ? -Infinity : na) - (Number.isNaN(nb) ? -Infinity : nb);
+          } else {
+            cmp = String(va).localeCompare(String(vb), 'pt-BR', { sensitivity: 'base' });
+          }
+          if (cmp !== 0) return cmp * dir;
+        }
+        return a.origR - bRow.origR;
+      });
+
+      rowObjs.forEach((rowObj, idx) => {
+        const destR = startRow + idx;
+        for (let c = minC; c <= maxC; c++) {
+          const id = `${colIndexToLetter(c)}${destR}`;
+          if (rowObj.vals[c] !== undefined) sheet.cells[id] = rowObj.vals[c];
+          else delete sheet.cells[id];
+          if (rowObj.styles[c] !== undefined) sheet.styles[id] = rowObj.styles[c];
+          else delete sheet.styles[id];
+        }
+      });
+    }
+
+    this.isDirty = true;
+    if (this.dom.gridViewport) this.dom.gridViewport.scrollTop = 0;
+    this.renderAll();
+    this.showToast(`Classificação aplicada (${levels.length} nível(is))!`);
+    this.notifyChallenges({ type: 'sort', levels });
+  }
+
+  /* ========================================================================
+     V4: GRÁFICOS INTERATIVOS OFFLINE (SVG) & GUIA CONTEXTUAL DESIGN DO GRÁFICO
+     ======================================================================== */
+  getSelectedChart() {
+    const sheet = this.getActiveSheet();
+    if (!sheet) return null;
+    if (sheet.type === 'chart' && sheet.chart) return sheet.chart;
+    if (!this.selectedChartId) return null;
+    return (sheet.charts || []).find((c) => c.id === this.selectedChartId) || null;
+  }
+
+  findChartSourceSheet(chart) {
+    if (!this.workbook || !chart) return this.getActiveSheet();
+    return (
+      this.workbook.sheets.find((s) => s.id === chart.sourceSheetId) ||
+      this.workbook.sheets.find((s) => normalizeName(s.name) === normalizeName(chart.sourceSheetName || '')) ||
+      this.getActiveSheet()
+    );
+  }
+
+  insertClusteredColumnChart() {
+    if (!this.workbook) return;
+    const sheet = this.getActiveSheet();
+    if (!sheet || sheet.type === 'chart') return;
+
+    const defaults = pickDefaultChartColumns(sheet);
+    this.pushUndo();
+    const chart = {
+      id: `chart_${Date.now()}`,
+      type: 'column-clustered',
+      title: `${defaults.valueLabel} por ${defaults.categoryLabel}`,
+      sourceSheetId: sheet.id,
+      sourceSheetName: sheet.name,
+      categoryCol: defaults.categoryCol,
+      categoryLabel: defaults.categoryLabel,
+      valueCol: defaults.valueCol,
+      valueLabel: defaults.valueLabel,
+      headerRow: defaults.headerRow
+    };
+    if (!sheet.charts) sheet.charts = [];
+    sheet.charts.push(chart);
+    this.selectedChartId = chart.id;
+    this.activeTab = 'chart-design';
+    this.isDirty = true;
+    this.renderAll();
+    this.showToast(`Gráfico de Colunas Agrupadas (${chart.valueLabel} × ${chart.categoryLabel}) inserido!`);
+    this.notifyChallenges({ type: 'insert_chart', chart });
+  }
+
+  renderCharts() {
+    const sheet = this.getActiveSheet();
+    const layer = this.dom.chartLayer;
+    const sheetView = this.dom.chartSheetView;
+    if (!layer || !sheetView) return;
+
+    layer.innerHTML = '';
+    sheetView.innerHTML = '';
+
+    if (!this.workbook || !sheet) return;
+
+    if (sheet.type === 'chart' && sheet.chart) {
+      const src = this.findChartSourceSheet(sheet.chart);
+      const frame = document.createElement('div');
+      frame.className = 'chart-sheet-frame';
+      frame.innerHTML = renderClusteredColumnChartSVG(sheet.chart, src, { width: 640, height: 270 });
+      frame.addEventListener('click', () => {
+        this.selectedChartId = sheet.chart.id;
+        this.setActiveTab('chart-design');
+      });
+      sheetView.appendChild(frame);
+      return;
+    }
+
+    for (const chart of sheet.charts || []) {
+      const card = document.createElement('div');
+      card.className = `xl-chart-card ${chart.id === this.selectedChartId ? 'selected' : ''}`;
+      card.setAttribute('data-xl-chart', chart.id);
+      const src = this.findChartSourceSheet(chart);
+      card.innerHTML = renderClusteredColumnChartSVG(chart, src, { width: 420, height: 220 });
+      card.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.audio?.playClick();
+        this.selectedChartId = chart.id;
+        this.activeTab = 'chart-design';
+        this.renderAll();
+      });
+      layer.appendChild(card);
+    }
+  }
+
+  openChartDataModal() {
+    const ch = this.getSelectedChart();
+    if (!ch) return;
+    const src = this.findChartSourceSheet(ch);
+    const cols = detectSheetColumns(src);
+    if (!cols.length) return;
+
+    this.chartDataState = { chart: ch, columns: cols };
+    const catSel = this.dom.cdCatSelect;
+    const valSel = this.dom.cdValSelect;
+    if (catSel && valSel) {
+      catSel.innerHTML = '';
+      valSel.innerHTML = '';
+      for (const c of cols) {
+        const o1 = document.createElement('option');
+        o1.value = String(c.colIdx);
+        o1.textContent = `${c.label} (Coluna ${c.letter})`;
+        if (c.colIdx === ch.categoryCol) o1.selected = true;
+        catSel.appendChild(o1);
+
+        const o2 = document.createElement('option');
+        o2.value = String(c.colIdx);
+        o2.textContent = `${c.label} (Coluna ${c.letter})`;
+        if (c.colIdx === ch.valueCol) o2.selected = true;
+        valSel.appendChild(o2);
+      }
+    }
+    this.dom.chartDataModal?.classList.remove('hidden');
+  }
+
+  closeChartDataModal() {
+    this.chartDataState = null;
+    this.dom.chartDataModal?.classList.add('hidden');
+  }
+
+  confirmChartDataModal() {
+    if (!this.chartDataState) return;
+    const { chart, columns } = this.chartDataState;
+    const catIdx = parseInt(this.dom.cdCatSelect?.value || '0', 10);
+    const valIdx = parseInt(this.dom.cdValSelect?.value || '1', 10);
+    const catCol = columns.find((c) => c.colIdx === catIdx) || columns[0];
+    const valCol = columns.find((c) => c.colIdx === valIdx) || columns[columns.length - 1];
+
+    this.pushUndo();
+    chart.categoryCol = catCol.colIdx;
+    chart.categoryLabel = catCol.label;
+    chart.valueCol = valCol.colIdx;
+    chart.valueLabel = valCol.label;
+    chart.title = `${valCol.label} por ${catCol.label}`;
+    this.closeChartDataModal();
+    this.isDirty = true;
+    this.renderAll();
+    this.showToast(`Dados do gráfico: ${valCol.label} × ${catCol.label}`);
+    this.notifyChallenges({ type: 'chart_data', chart });
+  }
+
+  openMoveChartModal() {
+    const ch = this.getSelectedChart();
+    if (!ch || !this.workbook) return;
+
+    const existingChartCount = this.workbook.sheets.filter((s) => s.type === 'chart').length;
+    const defaultName = `Gráfico${existingChartCount + 1}`;
+    const normalSheets = this.workbook.sheets.filter((s) => s.type !== 'chart');
+
+    this.moveChartState = {
+      chart: ch,
+      dest: 'new',
+      newName: defaultName,
+      replaceOnFirst: true,
+      targetSheetId: normalSheets[0]?.id || ''
+    };
+
+    if (this.dom.mcObjSelect) {
+      this.dom.mcObjSelect.innerHTML = '';
+      for (const s of normalSheets) {
+        const opt = document.createElement('option');
+        opt.value = s.id;
+        opt.textContent = s.name;
+        this.dom.mcObjSelect.appendChild(opt);
+      }
+    }
+    this.dom.moveChartModal?.classList.remove('hidden');
+    this.renderMoveChartModal();
+  }
+
+  renderMoveChartModal() {
+    if (!this.moveChartState) return;
+    const isNew = this.moveChartState.dest === 'new';
+    if (this.dom.mcRadioNew) this.dom.mcRadioNew.checked = isNew;
+    if (this.dom.mcRadioObj) this.dom.mcRadioObj.checked = !isNew;
+    if (this.dom.mcNewNameValue) this.dom.mcNewNameValue.textContent = this.moveChartState.newName;
+    this.dom.mcNewNameField?.classList.toggle('active', isNew);
+    this.dom.mcNewNameCursor?.classList.toggle('hidden', !isNew);
+  }
+
+  closeMoveChartModal() {
+    this.moveChartState = null;
+    this.dom.moveChartModal?.classList.add('hidden');
+  }
+
+  confirmMoveChartModal() {
+    if (!this.moveChartState || !this.workbook) return;
+    const { chart, dest, newName } = this.moveChartState;
+    const currentSheet = this.getActiveSheet();
+    this.pushUndo();
+
+    if (dest === 'new') {
+      const sheetName = (newName || '').trim() || `Gráfico${this.workbook.sheets.length + 1}`;
+      // Remove da planilha de origem
+      if (currentSheet && currentSheet.type !== 'chart') {
+        currentSheet.charts = (currentSheet.charts || []).filter((c) => c.id !== chart.id);
+      } else if (currentSheet?.type === 'chart') {
+        currentSheet.name = sheetName;
+        this.closeMoveChartModal();
+        this.isDirty = true;
+        this.renderAll();
+        this.notifyChallenges({ type: 'move_chart_new_sheet', sheetName });
+        return;
+      }
+
+      const newChartSheet = {
+        id: `chartsheet_${Date.now()}`,
+        name: sheetName,
+        type: 'chart',
+        zoom: 100,
+        orientation: currentSheet?.orientation || 'landscape',
+        chart: deepClone(chart),
+        cells: {},
+        styles: {},
+        merges: [],
+        tables: [],
+        charts: []
+      };
+      this.workbook.sheets.push(newChartSheet);
+      this.workbook.activeSheetIndex = this.workbook.sheets.length - 1;
+      this.selectedChartId = newChartSheet.chart.id;
+      this.activeTab = 'chart-design';
+      this.closeMoveChartModal();
+      this.isDirty = true;
+      this.renderAll();
+      this.showToast(`Gráfico movido para nova planilha "${sheetName}"!`);
+      this.notifyChallenges({ type: 'move_chart_new_sheet', sheetName });
+    } else {
+      const targetId = this.dom.mcObjSelect?.value;
+      const targetSheet = this.workbook.sheets.find((s) => s.id === targetId && s.type !== 'chart');
+      if (targetSheet) {
+        if (currentSheet?.type === 'chart') {
+          this.workbook.sheets = this.workbook.sheets.filter((s) => s.id !== currentSheet.id);
+        } else if (currentSheet) {
+          currentSheet.charts = (currentSheet.charts || []).filter((c) => c.id !== chart.id);
+        }
+        if (!targetSheet.charts) targetSheet.charts = [];
+        targetSheet.charts.push(deepClone(chart));
+        this.workbook.activeSheetIndex = this.workbook.sheets.indexOf(targetSheet);
+        this.selectedChartId = chart.id;
+      }
+      this.closeMoveChartModal();
+      this.isDirty = true;
+      this.renderAll();
+    }
+  }
+
+  deleteSelectedChart() {
+    const ch = this.getSelectedChart();
+    const sheet = this.getActiveSheet();
+    if (!ch || !sheet) return;
+    this.pushUndo();
+    if (sheet.type === 'chart') {
+      this.workbook.sheets.splice(this.workbook.activeSheetIndex, 1);
+      this.workbook.activeSheetIndex = Math.max(0, this.workbook.activeSheetIndex - 1);
+    } else {
+      sheet.charts = (sheet.charts || []).filter((c) => c.id !== ch.id);
+    }
+    this.selectedChartId = null;
+    this.isDirty = true;
+    this.renderAll();
+    this.showToast('Gráfico excluído.');
+  }
+
+  /* ========================================================================
+     V4: LAYOUT DA PÁGINA (ORIENTAÇÃO) & VISUALIZAR IMPRESSÃO
+     ======================================================================== */
+  openPageOrientationPopover(anchorEl) {
+    const sheet = this.getActiveSheet();
+    const curr = sheet?.orientation || 'portrait';
+    const opts = [
+      { id: 'portrait', label: `📄 Retrato (Vertical)${curr === 'portrait' ? ' ✓' : ''}` },
+      { id: 'landscape', label: `🖼️ Paisagem (Horizontal)${curr === 'landscape' ? ' ✓' : ''}` }
+    ];
+    this.showRibbonPopover(anchorEl, (pop) => {
+      pop.innerHTML = '<div class="rp-title">Orientação da Página</div>';
+      for (const opt of opts) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'rp-item';
+        btn.setAttribute('data-orient-opt', opt.id);
+        btn.textContent = opt.label;
+        btn.addEventListener('click', () => {
+          this.audio?.playClick();
+          this.closeRibbonPopover();
+          this.setPageOrientation(opt.id);
+        });
+        pop.appendChild(btn);
+      }
+    });
+  }
+
+  setPageOrientation(orientation) {
+    const sheet = this.getActiveSheet();
+    if (!sheet) return;
+    const norm = orientation === 'landscape' ? 'landscape' : 'portrait';
+    sheet.orientation = norm;
+    this.isDirty = true;
+    this.renderRibbonBody();
+    this.renderStatusBar();
+    this.showToast(`Orientação da página: ${norm === 'landscape' ? 'Paisagem' : 'Retrato'}`);
+    this.notifyChallenges({ type: 'page_orientation', orientation: norm });
+  }
+
+  openPrintPreview() {
+    if (!this.workbook) return;
+    this.closeRibbonPopover();
+    this.closeContextMenu();
+    this.printPreviewOpen = true;
+    this.dom.printPreviewModal?.classList.remove('hidden');
+    this.renderPrintPreview();
+  }
+
+  closePrintPreview() {
+    this.printPreviewOpen = false;
+    this.dom.printPreviewModal?.classList.add('hidden');
+  }
+
+  renderPrintPreview() {
+    const sheet = this.getActiveSheet();
+    const paper = this.dom.printPaper;
+    if (!sheet || !paper) return;
+
+    const orient = sheet.orientation === 'landscape' ? 'landscape' : 'portrait';
+    paper.classList.toggle('is-landscape', orient === 'landscape');
+    paper.classList.toggle('is-portrait', orient === 'portrait');
+    if (this.dom.ppOrientBadge) {
+      this.dom.ppOrientBadge.textContent = `Orientação: ${orient === 'landscape' ? 'Paisagem' : 'Retrato'}`;
+    }
+    this.dom.btnPpPortrait?.classList.toggle('is-active', orient === 'portrait');
+    this.dom.btnPpLandscape?.classList.toggle('is-active', orient === 'landscape');
+
+    // Prioriza gráfico selecionado, aba de gráfico ou primeiro gráfico da planilha
+    const activeChart = this.getSelectedChart() || (sheet.charts || [])[0] || null;
+    const hasChart = Boolean(activeChart);
+
+    const headerHtml = `
+      <div class="pp-sheet-header">
+        <span>${this.workbook.name}.xlsx — ${sheet.name}</span>
+        <span>${orient === 'landscape' ? 'A4 Paisagem (297×210 mm)' : 'A4 Retrato (210×297 mm)'}</span>
+      </div>
+    `;
+
+    if (activeChart) {
+      const src = this.findChartSourceSheet(activeChart);
+      const w = orient === 'landscape' ? 520 : 230;
+      const h = orient === 'landscape' ? 255 : 220;
+      paper.innerHTML = `${headerHtml}<div style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center">${renderClusteredColumnChartSVG(activeChart, src, { width: w, height: h, printMode: true })}</div>`;
+    } else {
+      // Renderiza prévia limpa da tabela da planilha ativa
+      const cols = Math.min(6, detectSheetColumns(sheet).length || 6);
+      let rowsHtml = '';
+      for (let r = 1; r <= 12; r++) {
+        let cellsHtml = '';
+        for (let c = 0; c < cols; c++) {
+          const id = `${colIndexToLetter(c)}${r}`;
+          const ev = evaluateCell(id, sheet);
+          const val = ev.ok ? String(ev.value ?? '') : ev.error;
+          cellsHtml += r === 1 ? `<th>${val}</th>` : `<td>${val}</td>`;
+        }
+        rowsHtml += `<tr>${cellsHtml}</tr>`;
+      }
+      paper.innerHTML = `${headerHtml}<table class="pp-table">${rowsHtml}</table>`;
+    }
+
+    this.notifyChallenges({ type: 'print_preview', orientation: orient, hasChart, sheetName: sheet.name });
   }
 
   /* ========================================================================

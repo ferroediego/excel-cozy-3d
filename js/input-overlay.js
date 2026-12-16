@@ -306,6 +306,7 @@ export class InputOverlay {
         ...'QWERTYUIOP'.split('').map((ch) => ({ label: fmt(ch), key: ch })),
         { label: '/', key: '/', cls: 'k-op' },
         { label: '*', key: '*', cls: 'k-op' },
+        { label: '_', key: '_', cls: 'k-op' },
         { label: 'DEL', key: 'Delete', cls: 'k-fn' }
       ],
       [
@@ -313,7 +314,7 @@ export class InputOverlay {
         ...'ASDFGHJKL'.split('').map((ch) => ({ label: fmt(ch), key: ch })),
         { label: fmt('Ç'), key: 'Ç' },
         { label: '+', key: '+', cls: 'k-op' },
-        { label: '-', key: '-', cls: 'k-op' },
+        { label: upper ? '_' : '-', key: '-', cls: 'k-op' },
         { label: 'ENTER', key: 'Enter', cls: 'k-enter' }
       ],
       [
@@ -402,7 +403,9 @@ export class InputOverlay {
 
     let keyToSend = rawKey;
     // Letras respeitam Shift (exceto quando Ctrl está ativo para atalho)
-    if (!ctrl && !alt && rawKey.length === 1 && /[A-ZÇ]/.test(rawKey)) {
+    if (!ctrl && !alt && rawKey === '-' && shift) {
+      keyToSend = '_';
+    } else if (!ctrl && !alt && rawKey.length === 1 && /[A-ZÇ]/.test(rawKey)) {
       keyToSend = shift ? rawKey.toUpperCase() : rawKey.toLowerCase();
       if (this.pendingDeadKey) {
         const mapped = DEAD_KEY_MAP[this.pendingDeadKey]?.[keyToSend];
@@ -438,7 +441,7 @@ export class InputOverlay {
       if (['Control', 'Shift', 'Alt', 'Meta', 'Dead'].includes(e.key)) return;
 
       // Impede atalhos do navegador quando em foco no Excel
-      if (ctrl && ['b', 's', 'c', 'v', 'x', 'z', 'y', 'n', 'i', 'u', 'h', 'l', 'f1'].includes(e.key.toLowerCase())) {
+      if (ctrl && ['b', 's', 'c', 'v', 'x', 'z', 'y', 'n', 'i', 'u', 'h', 'l', 'p', 'f1'].includes(e.key.toLowerCase())) {
         e.preventDefault();
       }
       if (['Tab', 'F2', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(e.key)) {

@@ -870,6 +870,23 @@ export class CozyRoomScene {
       ctx.fillStyle = '#475569';
       ctx.font = 'bold 13px sans-serif';
       ctx.fillText('Nenhuma pasta aberta', 112, 140);
+    } else if (sheet.type === 'chart') {
+      // Mini prévia de gráfico de colunas no monitor 3D!
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 51, 384, 170);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(sheet.chart?.title || 'Gráfico de Colunas (Valor × UF)', 78, 72);
+      const heights = [76, 98, 84, 62, 72, 58, 52, 66];
+      heights.forEach((h, i) => {
+        ctx.fillStyle = '#4472c4';
+        ctx.fillRect(42 + i * 38, 198 - h, 22, h);
+      });
+      ctx.strokeStyle = '#94a3b8';
+      ctx.beginPath();
+      ctx.moveTo(32, 198);
+      ctx.lineTo(352, 198);
+      ctx.stroke();
     } else {
       const colW = 72;
       const rowH = 24;
@@ -885,7 +902,7 @@ export class CozyRoomScene {
         ctx.fillText(String.fromCharCode(65 + c), startX + c * colW + 30, startY + 13);
       }
 
-      // Linhas 1..6 reais da planilha
+      // Linhas 1..6 reais da planilha (suporta abas normais e Fixa8 virtualizada!)
       for (let r = 1; r <= 6; r++) {
         const y = startY + 18 + (r - 1) * rowH;
         ctx.fillStyle = '#eef2f6';
@@ -910,7 +927,7 @@ export class CozyRoomScene {
 
           const ev = evaluateCell(cellId, sheet);
           let text = ev.ok ? String(ev.value ?? '') : ev.error;
-          if (ev.ok && style.currency && text !== '') {
+          if (ev.ok && (style.currency || (sheet.datasetId && c === 2 && r > 1)) && text !== '') {
             const n = parsePtBrNumber(text);
             if (!Number.isNaN(n)) text = formatPtBrNumber(n, { currency: true });
           }
