@@ -21,7 +21,10 @@ const INTERACT_LABELS = {
   coffee_maker: 'Cafeteira · Passar Café Fresquinho',
   living_tv: 'TV da Sala · Mudar Canal',
   fridge: 'Geladeira · Abrir',
-  living_window: 'Janela · Alternar Dia/Noite'
+  living_window: 'Janela · Alternar Dia/Noite',
+  switch_bedroom: 'Interruptor do Quarto · Ligar/Desligar Luz',
+  switch_living: 'Interruptor da Sala · Ligar/Desligar Luz',
+  switch_kitchen: 'Interruptor da Cozinha · Ligar/Desligar Luz'
 };
 
 export class FirstPersonControls3D {

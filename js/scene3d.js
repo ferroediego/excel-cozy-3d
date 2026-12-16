@@ -257,6 +257,10 @@ export class CozyRoomScene {
     this.isNight = false;
     this.isRaining = false;
     this.lampOn = true;
+    this.bedroomLightOn = true;
+    this.bedroomCeilingLight = null;
+    this.bedroomCeilingBulbMat = null;
+    this.bedroomSwitches = [];
     this.quality = this.loadQualityPref();
     this.ecoMode = this.quality === 'eco';
     this.showFps = this.loadFpsPref();
@@ -454,6 +458,12 @@ export class CozyRoomScene {
     this.scene.add(this.sunLight);
 
     // Luzes dedicadas do Quarto (ficam dentro de bedroomGroup para sumirem ao ir para a Sala)
+    this.bedroomCeilingLight = new THREE.PointLight(0xfff1d6, 1.45, 12.5, 1.08);
+    this.bedroomCeilingLight.position.set(0, 2.92, -0.2);
+    this.bedroomCeilingLight.shadow.mapSize.set(512, 512);
+    this.bedroomCeilingLight.shadow.bias = -0.0012;
+    this.bedroomGroup.add(this.bedroomCeilingLight);
+
     this.lampLight = new THREE.PointLight(0xffb454, 0.78, 6.2, 1.5);
     this.lampLight.position.set(-0.98, 1.32, -2.35);
     this.bedroomGroup.add(this.lampLight);
@@ -1118,6 +1128,92 @@ export class CozyRoomScene {
 
     // PORTA INTERATIVA PARA SALA DE ESTAR & COZINHA (PAREDE FRONTAL Z = 3.16)
     this.buildBedroomDoor(g);
+
+    // LUMINÁRIA DE TETO DO QUARTO + 2 INTERRUPTORES ESTRATÉGICOS (PORTA E CAMA)
+    this.buildBedroomCeilingLamp(g);
+    this.buildBedroomSwitches(g);
+  }
+
+  buildBedroomCeilingLamp(parentGroup) {
+    const fixture = new THREE.Group();
+    fixture.position.set(0, 3.07, -0.2);
+
+    const rimMat = this.pbr.makeMetal({ color: 0x334155, roughness: 0.3, metalness: 0.85 });
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.33, 0.045, 24), rimMat);
+    fixture.add(rim);
+
+    this.bedroomCeilingBulbMat = new THREE.MeshStandardMaterial({
+      color: 0xfff8e7,
+      emissive: 0xffe4b5,
+      emissiveIntensity: 0.95,
+      roughness: 0.25
+    });
+    const diffuser = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.26, 0.24, 0.035, 24),
+      this.bedroomCeilingBulbMat
+    );
+    diffuser.position.y = -0.02;
+    fixture.add(diffuser);
+
+    parentGroup.add(fixture);
+  }
+
+  buildBedroomSwitches(parentGroup) {
+    const specs = [
+      // 1) Ao lado da porta do quarto (entrada/saída)
+      { x: 0.78, y: 1.28, z: 3.16, rotY: Math.PI },
+      // 2) Ao lado da cabeceira da cama / escrivaninha
+      { x: -3.66, y: 1.22, z: -0.68, rotY: Math.PI / 2 }
+    ];
+
+    for (const s of specs) {
+      const sw = new THREE.Group();
+      sw.position.set(s.x, s.y, s.z);
+      sw.rotation.y = s.rotY;
+
+      const plate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, 0.16, 0.022),
+        this.pbr.makeCeramic({ color: 0xf1f5f9, roughness: 0.25 })
+      );
+      sw.add(plate);
+
+      const rocker = new THREE.Mesh(
+        new THREE.BoxGeometry(0.052, 0.082, 0.022),
+        this.pbr.makeCeramic({ color: 0xffffff, roughness: 0.18 })
+      );
+      rocker.position.z = 0.012;
+      sw.add(rocker);
+
+      const ledMat = new THREE.MeshStandardMaterial({
+        color: 0x22c55e,
+        emissive: 0x22c55e,
+        emissiveIntensity: 0.65
+      });
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.008, 0.006), ledMat);
+      led.position.set(0, 0.058, 0.014);
+      sw.add(led);
+
+      const hit = new THREE.Mesh(
+        new THREE.BoxGeometry(0.38, 0.46, 0.24),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hit.position.z = 0.05;
+      sw.add(hit);
+
+      parentGroup.add(sw);
+      this.registerBedroomInteractable(sw, 'switch_bedroom');
+      this.bedroomSwitches.push({ rocker, ledMat });
+    }
+    this.syncBedroomSwitches();
+  }
+
+  syncBedroomSwitches() {
+    for (const sw of this.bedroomSwitches) {
+      sw.rocker.rotation.x = this.bedroomLightOn ? -0.22 : 0.22;
+      sw.ledMat.color.setHex(this.bedroomLightOn ? 0x22c55e : 0xf59e0b);
+      sw.ledMat.emissive.setHex(this.bedroomLightOn ? 0x22c55e : 0xf59e0b);
+      sw.ledMat.emissiveIntensity = this.bedroomLightOn ? 0.55 : 1.15;
+    }
   }
 
   buildBedroomDoor(parentGroup) {
@@ -1449,39 +1545,61 @@ export class CozyRoomScene {
     this.windowPaneMat.needsUpdate = true;
     this.rainOverlayMesh.visible = this.isRaining;
 
-    // Ambiente PBR reflexivo via PMREMGenerator sincronizado com Dia / Noite
-    const envTex = this.pbr.getEnvMap(this.isNight);
-    if (envTex) this.scene.environment = envTex;
+    const isEco = this.quality === 'eco';
+    const isUltra = this.quality === 'ultra';
 
-    const ultraBoost = this.quality === 'ultra' ? 1.25 : 1.0;
+    // Ambiente PBR reflexivo via PMREMGenerator (desativado no Eco para máxima bateria; ativo no Alto/Ultra)
+    const envTex = isEco ? null : this.pbr.getEnvMap(this.isNight);
+    this.scene.environment = envTex;
+
+    const ultraBoost = isUltra ? 1.25 : 1.0;
 
     if (this.isNight) {
       this.scene.background = new THREE.Color(this.isRaining ? 0x0a1020 : 0x0f172a);
       this.hemiLight.color.setHex(0x64748b);
       this.hemiLight.groundColor.setHex(0x1e293b);
-      this.hemiLight.intensity = this.isRaining ? 0.36 : 0.48;
+      this.hemiLight.intensity = isEco
+        ? (this.isRaining ? 0.44 : 0.54)
+        : (this.isRaining ? 0.36 : 0.48);
       this.sunLight.color.setHex(0x93c5fd);
-      this.sunLight.intensity = this.isRaining ? 0.14 : 0.34;
-      this.screenLight.intensity = 0.78;
+      this.sunLight.intensity = this.isRaining ? 0.14 : (isUltra ? 0.38 : 0.32);
+      this.screenLight.intensity = isUltra ? 0.88 : 0.72;
       this.lightShaftMat.color.setHex(0x93c5fd);
       this.lightShaftMat.opacity = (this.isRaining ? 0.08 : 0.22) * ultraBoost;
     } else {
       this.scene.background = new THREE.Color(this.isRaining ? 0x94a3b8 : 0xdbeafe);
       this.hemiLight.color.setHex(this.isRaining ? 0xcbd5e1 : 0xfff4e0);
       this.hemiLight.groundColor.setHex(0x6b4f3a);
-      this.hemiLight.intensity = this.isRaining ? 0.66 : 0.88;
+      this.hemiLight.intensity = isEco
+        ? (this.isRaining ? 0.72 : 0.94)
+        : (this.isRaining ? 0.66 : 0.88);
       this.sunLight.color.setHex(this.isRaining ? 0xcbd5e1 : 0xffe6b3);
-      this.sunLight.intensity = this.isRaining ? 0.45 : 1.22;
+      this.sunLight.intensity = this.isRaining ? 0.45 : (isUltra ? 1.28 : 1.2);
       this.screenLight.intensity = 0.24;
       this.lightShaftMat.color.setHex(0xffe8a3);
       this.lightShaftMat.opacity = (this.isRaining ? 0.06 : 0.46) * ultraBoost;
     }
 
-    // Abajur independente
-    this.lampLight.intensity = this.lampOn ? (this.isNight ? 2.15 : 0.88) : 0;
-    this.lampShadeMat.emissiveIntensity = this.lampOn ? (this.isNight ? 1.25 : 0.55) : 0.04;
+    // Lâmpada de Teto do Quarto (controlada pelos interruptores do Quarto)
+    if (this.bedroomCeilingLight) {
+      const ceilBase = this.isNight
+        ? (isEco ? 2.75 : isUltra ? 2.65 : 2.45)
+        : (isEco ? 0.92 : 0.82);
+      this.bedroomCeilingLight.intensity = this.bedroomLightOn ? ceilBase : 0;
+      this.bedroomCeilingLight.castShadow = isUltra && this.bedroomLightOn;
+    }
+    if (this.bedroomCeilingBulbMat) {
+      this.bedroomCeilingBulbMat.emissiveIntensity = this.bedroomLightOn
+        ? (this.isNight ? (isUltra ? 1.5 : 1.25) : 0.65)
+        : 0.04;
+      this.bedroomCeilingBulbMat.color.setHex(this.bedroomLightOn ? 0xfff8e7 : 0x94a3b8);
+    }
 
-    // Sincroniza Sala + Cozinha com o mesmo ciclo Dia/Noite e Chuva
+    // Abajur independente
+    this.lampLight.intensity = this.lampOn ? (this.isNight ? (isUltra ? 2.3 : 2.0) : 0.85) : 0;
+    this.lampShadeMat.emissiveIntensity = this.lampOn ? (this.isNight ? (isUltra ? 1.38 : 1.2) : 0.55) : 0.04;
+
+    // Sincroniza Sala + Cozinha com o mesmo ciclo Dia/Noite, Chuva e Qualidade
     this.livingKitchen?.applyLightingAndWeather({ isNight: this.isNight, isRaining: this.isRaining });
 
     // Atualiza HUD
@@ -1532,6 +1650,7 @@ export class CozyRoomScene {
       m.visible = idx < cfg.dustCount;
     });
 
+    this.livingKitchen?.applyQuality(valid);
     this.applyLightingAndWeather();
 
     const btn = document.getElementById('btn-quality-mode');
@@ -1813,6 +1932,20 @@ export class CozyRoomScene {
     } else if (id === 'fridge') {
       this.audio.playFridgeHum();
       this.showRoomToast('🧊 Geladeira geladinha! Água fresca e lanchinho para continuar os estudos.');
+    } else if (id === 'switch_bedroom') {
+      this.audio.playLampSwitch();
+      this.bedroomLightOn = !this.bedroomLightOn;
+      this.syncBedroomSwitches();
+      this.applyLightingAndWeather();
+      this.showRoomToast(this.bedroomLightOn ? '💡 Luz do Quarto ligada' : '🌑 Luz do Quarto desligada');
+    } else if (id === 'switch_living') {
+      this.audio.playLampSwitch();
+      const on = this.livingKitchen.toggleLivingLight();
+      this.showRoomToast(on ? '💡 Luz da Sala ligada' : '🌑 Luz da Sala desligada');
+    } else if (id === 'switch_kitchen') {
+      this.audio.playLampSwitch();
+      const on = this.livingKitchen.toggleKitchenLight();
+      this.showRoomToast(on ? '💡 Luz da Cozinha ligada' : '🌑 Luz da Cozinha desligada');
     }
   }
 

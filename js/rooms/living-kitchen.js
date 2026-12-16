@@ -36,8 +36,20 @@ export class LivingKitchenRoom {
     this.windowPaneMats = [];
     this.rainOverlays = [];
     this.floorLampLight = null;
+    this.livingCeilingLight = null;
+    this.livingBulbMat = null;
     this.kitchenLight = null;
+    this.kitchenBulbMat = null;
     this.lampShadeMat = null;
+
+    this.livingLightOn = true;
+    this.kitchenLightOn = true;
+    this.quality = 'high';
+    this.lastIsNight = false;
+    this.lastIsRaining = false;
+
+    this.livingSwitches = [];
+    this.kitchenSwitches = [];
 
     this.brewSteam = [];
     this.brewTimer = 0;
@@ -126,13 +138,24 @@ export class LivingKitchenRoom {
     g.add(bb2);
 
     // Luzes dedicadas do cômodo
-    this.floorLampLight = new THREE.PointLight(0xffb86b, 1.1, 8.5, 1.5);
+    this.floorLampLight = new THREE.PointLight(0xffb86b, 1.1, 8.5, 1.4);
     this.floorLampLight.position.set(-3.55, 1.85, -2.5);
     g.add(this.floorLampLight);
 
-    this.kitchenLight = new THREE.PointLight(0xfff1d6, 1.15, 8.5, 1.4);
-    this.kitchenLight.position.set(2.4, 2.7, -0.6);
+    // Luminária de Teto da Sala (X: -2.0, Y: 3.06, Z: -0.45)
+    this.livingCeilingLight = new THREE.PointLight(0xfff0d4, 1.5, 12.0, 1.08);
+    this.livingCeilingLight.position.set(-2.0, 2.92, -0.45);
+    this.livingCeilingLight.shadow.mapSize.set(512, 512);
+    this.livingCeilingLight.shadow.bias = -0.0012;
+    g.add(this.livingCeilingLight);
+
+    // Luminária de Teto da Cozinha (X: 2.45, Y: 3.06, Z: -0.6)
+    this.kitchenLight = new THREE.PointLight(0xfff5e4, 1.45, 12.0, 1.08);
+    this.kitchenLight.position.set(2.45, 2.92, -0.6);
     g.add(this.kitchenLight);
+
+    this.livingBulbMat = this.buildCeilingFixture({ x: -2.0, z: -0.45, radius: 0.3 });
+    this.kitchenBulbMat = this.buildCeilingFixture({ x: 2.45, z: -0.6, radius: 0.28 });
 
     // 2) SALA DE ESTAR (METADE ESQUERDA)
     this.buildLivingArea();
@@ -146,6 +169,92 @@ export class LivingKitchenRoom {
 
     // 5) PORTA DE VOLTA AO QUARTO (PAREDE FRONTAL Z = 3.36)
     this.buildReturnDoor();
+
+    // 6) INTERRUPTORES ESTRATÉGICOS (AO LADO DA PORTA + PAREDE DA COZINHA)
+    this.livingSwitches.push(
+      this.buildWallSwitch({ x: -0.78, y: 1.28, z: 3.37, rotY: Math.PI, interactId: 'switch_living' })
+    );
+    this.kitchenSwitches.push(
+      this.buildWallSwitch({ x: 0.78, y: 1.28, z: 3.37, rotY: Math.PI, interactId: 'switch_kitchen' }),
+      this.buildWallSwitch({ x: 4.27, y: 1.28, z: 1.15, rotY: -Math.PI / 2, interactId: 'switch_kitchen' })
+    );
+    this.syncSwitchVisuals();
+  }
+
+  buildCeilingFixture({ x, z, radius = 0.28 }) {
+    const fixture = new THREE.Group();
+    fixture.position.set(x, 3.07, z);
+
+    const rimMat = this.pbr.makeMetal({ color: 0x334155, roughness: 0.3, metalness: 0.85 });
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.03, radius + 0.04, 0.045, 24), rimMat);
+    fixture.add(rim);
+
+    const bulbMat = new THREE.MeshStandardMaterial({
+      color: 0xfff8e7,
+      emissive: 0xffe4b5,
+      emissiveIntensity: 0.95,
+      roughness: 0.25
+    });
+    const diffuser = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.9, radius * 0.85, 0.035, 24), bulbMat);
+    diffuser.position.y = -0.02;
+    fixture.add(diffuser);
+
+    this.group.add(fixture);
+    return bulbMat;
+  }
+
+  buildWallSwitch({ x, y, z, rotY = 0, interactId }) {
+    const sw = new THREE.Group();
+    sw.position.set(x, y, z);
+    sw.rotation.y = rotY;
+
+    const plateMat = this.pbr.makeCeramic({ color: 0xf1f5f9, roughness: 0.25 });
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.16, 0.022), plateMat);
+    sw.add(plate);
+
+    const rocker = new THREE.Mesh(
+      new THREE.BoxGeometry(0.052, 0.082, 0.022),
+      this.pbr.makeCeramic({ color: 0xffffff, roughness: 0.18 })
+    );
+    rocker.position.z = 0.012;
+    sw.add(rocker);
+
+    // LED guia para localizar o interruptor facilmente no escuro
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.9
+    });
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.008, 0.006), ledMat);
+    led.position.set(0, 0.058, 0.014);
+    sw.add(led);
+
+    // Hitbox generosa para toque/mira confortável no celular
+    const hit = new THREE.Mesh(
+      new THREE.BoxGeometry(0.38, 0.46, 0.24),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hit.position.z = 0.05;
+    sw.add(hit);
+
+    this.group.add(sw);
+    this.registerInteractable(sw, interactId);
+    return { rocker, ledMat };
+  }
+
+  syncSwitchVisuals() {
+    for (const sw of this.livingSwitches) {
+      sw.rocker.rotation.x = this.livingLightOn ? -0.22 : 0.22;
+      sw.ledMat.color.setHex(this.livingLightOn ? 0x22c55e : 0xf59e0b);
+      sw.ledMat.emissive.setHex(this.livingLightOn ? 0x22c55e : 0xf59e0b);
+      sw.ledMat.emissiveIntensity = this.livingLightOn ? 0.55 : 1.15;
+    }
+    for (const sw of this.kitchenSwitches) {
+      sw.rocker.rotation.x = this.kitchenLightOn ? -0.22 : 0.22;
+      sw.ledMat.color.setHex(this.kitchenLightOn ? 0x22c55e : 0xf59e0b);
+      sw.ledMat.emissive.setHex(this.kitchenLightOn ? 0x22c55e : 0xf59e0b);
+      sw.ledMat.emissiveIntensity = this.kitchenLightOn ? 0.55 : 1.15;
+    }
   }
 
   buildLivingArea() {
@@ -623,7 +732,29 @@ export class LivingKitchenRoom {
     this.brewTimer = 3.8;
   }
 
+  toggleLivingLight() {
+    this.livingLightOn = !this.livingLightOn;
+    this.syncSwitchVisuals();
+    this.applyLightingAndWeather({ isNight: this.lastIsNight, isRaining: this.lastIsRaining });
+    return this.livingLightOn;
+  }
+
+  toggleKitchenLight() {
+    this.kitchenLightOn = !this.kitchenLightOn;
+    this.syncSwitchVisuals();
+    this.applyLightingAndWeather({ isNight: this.lastIsNight, isRaining: this.lastIsRaining });
+    return this.kitchenLightOn;
+  }
+
+  applyQuality(quality) {
+    this.quality = quality || 'high';
+    this.applyLightingAndWeather({ isNight: this.lastIsNight, isRaining: this.lastIsRaining });
+  }
+
   applyLightingAndWeather({ isNight, isRaining }) {
+    this.lastIsNight = Boolean(isNight);
+    this.lastIsRaining = Boolean(isRaining);
+
     const key = isNight
       ? (isRaining ? 'nightRain' : 'nightClear')
       : (isRaining ? 'dayRain' : 'dayClear');
@@ -635,14 +766,38 @@ export class LivingKitchenRoom {
     for (const ov of this.rainOverlays) {
       ov.visible = isRaining;
     }
+
+    const q = this.quality;
+    const isEco = q === 'eco';
+    const isUltra = q === 'ultra';
+
+    // Luminária de Piso da Sala (sempre acesa à noite como ponto aconchegante, mais rica no Alto/Ultra)
     if (this.floorLampLight) {
-      this.floorLampLight.intensity = isNight ? 2.1 : 0.7;
-    }
-    if (this.kitchenLight) {
-      this.kitchenLight.intensity = isNight ? 1.55 : 0.95;
+      this.floorLampLight.intensity = isNight ? (isEco ? 1.55 : isUltra ? 2.15 : 1.9) : 0.6;
     }
     if (this.lampShadeMat) {
-      this.lampShadeMat.emissiveIntensity = isNight ? 1.2 : 0.45;
+      this.lampShadeMat.emissiveIntensity = isNight ? (isUltra ? 1.35 : 1.15) : 0.4;
+    }
+
+    // Luz de Teto da Sala (controlada pelo interruptor da Sala)
+    if (this.livingCeilingLight) {
+      const livingBase = isNight ? (isEco ? 2.85 : isUltra ? 2.65 : 2.45) : (isEco ? 0.95 : 0.85);
+      this.livingCeilingLight.intensity = this.livingLightOn ? livingBase : 0;
+      this.livingCeilingLight.castShadow = isUltra && this.livingLightOn;
+    }
+    if (this.livingBulbMat) {
+      this.livingBulbMat.emissiveIntensity = this.livingLightOn ? (isNight ? (isUltra ? 1.5 : 1.25) : 0.65) : 0.04;
+      this.livingBulbMat.color.setHex(this.livingLightOn ? 0xfff8e7 : 0x94a3b8);
+    }
+
+    // Luz de Teto da Cozinha (controlada pelos interruptores da Cozinha)
+    if (this.kitchenLight) {
+      const kitchenBase = isNight ? (isEco ? 2.8 : isUltra ? 2.6 : 2.4) : (isEco ? 0.95 : 0.85);
+      this.kitchenLight.intensity = this.kitchenLightOn ? kitchenBase : 0;
+    }
+    if (this.kitchenBulbMat) {
+      this.kitchenBulbMat.emissiveIntensity = this.kitchenLightOn ? (isNight ? (isUltra ? 1.5 : 1.25) : 0.65) : 0.04;
+      this.kitchenBulbMat.color.setHex(this.kitchenLightOn ? 0xfff8e7 : 0x94a3b8);
     }
   }
 
