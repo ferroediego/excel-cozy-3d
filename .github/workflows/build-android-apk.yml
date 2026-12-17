@@ -1,0 +1,86 @@
+name: Build Android APK (Offline)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Compilar Excel Cozy 3D (.apk)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Configurar Java 21 (Android Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Instalar Capacitor Android
+        run: npm install
+
+      - name: Preparar arquivos web 100% offline (www/)
+        run: npm run prepare:www
+
+      - name: Criar e sincronizar projeto Android (Capacitor)
+        run: |
+          npx cap add android
+          npm run android:configure
+          npx cap sync android
+
+      - name: Aplicar ícone personalizado Excel Cozy 3D
+        run: |
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow
+          python3 - <<'EOF'
+          import os
+          from PIL import Image
+
+          src = Image.open("assets/icon-512.png").convert("RGBA")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          res_dir = "android/app/src/main/res"
+          for folder, px in sizes.items():
+              out_dir = os.path.join(res_dir, folder)
+              if os.path.isdir(out_dir):
+                  resized = src.resize((px, px), Image.LANCZOS)
+                  resized.save(os.path.join(out_dir, "ic_launcher.png"))
+                  resized.save(os.path.join(out_dir, "ic_launcher_round.png"))
+                  resized.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
+          print("✅ Launcher icons updated!")
+          EOF
+
+      - name: Compilar APK instalável (Gradle assembleDebug)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Renomear APK final
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk excel-cozy-3d.apk
+          ls -lh excel-cozy-3d.apk
+
+      - name: Publicar APK para download (Artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: excel-cozy-3d-apk
+          path: excel-cozy-3d.apk
+          retention-days: 90
+          if-no-files-found: error

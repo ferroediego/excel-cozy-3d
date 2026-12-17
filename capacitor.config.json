@@ -1,0 +1,15 @@
+{
+  "appId": "com.ferroediego.excelcozy3d",
+  "appName": "Excel Cozy 3D",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#1a1f2e",
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
