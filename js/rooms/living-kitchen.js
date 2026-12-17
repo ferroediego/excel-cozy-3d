@@ -109,10 +109,10 @@ export class LivingKitchenRoom {
     g.add(kitchenFloor);
     this.addPlaceSurface(kitchenFloor);
 
-    // Teto suave
+    // Teto suave (sem normalMap para evitar ruído granulado em ângulo rasante da luminária)
     const ceiling = new THREE.Mesh(
       new THREE.PlaneGeometry(8.6, 6.8),
-      this.pbr.makePlaster({ color: 0xfaf5ee, repeat: [4, 3], roughness: 0.96 })
+      this.pbr.makePlaster({ color: 0xfaf5ee, repeat: [4, 3], roughness: 0.96, useNormal: false })
     );
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.y = 3.1;
@@ -153,21 +153,21 @@ export class LivingKitchenRoom {
     bb2.position.set(0, 0.05, 3.38);
     g.add(bb2);
 
-    // Luzes dedicadas do cômodo
+    // Luzes dedicadas do cômodo (sem PointLight castShadow cubemap 6-pass que matava o FPS mobile)
     this.floorLampLight = new THREE.PointLight(0xffb86b, 1.1, 8.5, 1.4);
     this.floorLampLight.position.set(-3.55, 1.85, -2.5);
     g.add(this.floorLampLight);
 
-    // Luminária de Teto da Sala (X: -2.0, Y: 3.06, Z: -0.45)
+    // Luminária de Teto da Sala (posicionada em Y: 2.68 para iluminação suave sem manchar o teto)
     this.livingCeilingLight = new THREE.PointLight(0xfff0d4, 1.5, 12.0, 1.08);
-    this.livingCeilingLight.position.set(-2.0, 2.92, -0.45);
-    this.livingCeilingLight.shadow.mapSize.set(512, 512);
-    this.livingCeilingLight.shadow.bias = -0.0012;
+    this.livingCeilingLight.position.set(-2.0, 2.68, -0.45);
+    this.livingCeilingLight.castShadow = false;
     g.add(this.livingCeilingLight);
 
-    // Luminária de Teto da Cozinha (X: 2.45, Y: 3.06, Z: -0.6)
+    // Luminária de Teto da Cozinha
     this.kitchenLight = new THREE.PointLight(0xfff5e4, 1.45, 12.0, 1.08);
-    this.kitchenLight.position.set(2.45, 2.92, -0.6);
+    this.kitchenLight.position.set(2.45, 2.68, -0.6);
+    this.kitchenLight.castShadow = false;
     g.add(this.kitchenLight);
 
     this.livingBulbMat = this.buildCeilingFixture({ x: -2.0, z: -0.45, radius: 0.3 });
@@ -464,12 +464,12 @@ export class LivingKitchenRoom {
     // GELADEIRA FUNCIONAL OCA COM PORTA ARTICULADA + LUZ INTERNA + PRATELEIRAS
     // =========================================================================
     const innerWhite = this.pbr.makeCeramic({ color: 0xf8fafc, roughness: 0.25 });
-    const glassShelfMat = new THREE.MeshPhysicalMaterial({
+    const glassShelfMat = new THREE.MeshStandardMaterial({
       color: 0xe0f2fe,
       transparent: true,
       opacity: 0.55,
-      roughness: 0.08,
-      clearcoat: 1.0
+      roughness: 0.12,
+      metalness: 0.15
     });
 
     const fx = 1.35;
@@ -510,9 +510,10 @@ export class LivingKitchenRoom {
     fridgeShell.add(restockBtn);
     this.registerInteractable(restockBtn, 'fridge_restock');
 
-    // Luz interna fria da geladeira (acende ao abrir a porta)
+    // Luz interna fria da geladeira (visible=false quando fechada para poupar shader)
     this.fridgeInteriorLight = new THREE.PointLight(0xeef6ff, 0, 3.0, 1.4);
     this.fridgeInteriorLight.position.set(fx, 1.66, fz + 0.04);
+    this.fridgeInteriorLight.visible = false;
     fridgeShell.add(this.fridgeInteriorLight);
 
     g.add(fridgeShell);
@@ -567,12 +568,12 @@ export class LivingKitchenRoom {
     // Jarra de vidro com café quentinho
     const carafeGlass = new THREE.Mesh(
       new THREE.CylinderGeometry(0.075, 0.085, 0.17, 14),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xe2e8f0,
         transparent: true,
         opacity: 0.45,
-        roughness: 0.08,
-        clearcoat: 1.0
+        roughness: 0.12,
+        metalness: 0.18
       })
     );
     carafeGlass.position.set(0, 0.145, 0.045);
@@ -698,7 +699,7 @@ export class LivingKitchenRoom {
     const water = new THREE.Group();
     const bottle = new THREE.Mesh(
       new THREE.CylinderGeometry(0.036, 0.038, 0.18, 14),
-      new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.72, roughness: 0.08, clearcoat: 1.0 })
+      new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.72, roughness: 0.12, metalness: 0.15 })
     );
     bottle.position.y = 0.09;
     const label = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.055, 14), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 }));
@@ -744,6 +745,7 @@ export class LivingKitchenRoom {
     }
     if (this.fridgeInteriorLight) {
       this.fridgeInteriorLight.intensity = this.fridgeOpen ? 1.85 : 0;
+      this.fridgeInteriorLight.visible = this.fridgeOpen;
     }
     return this.fridgeOpen;
   }
@@ -965,19 +967,23 @@ export class LivingKitchenRoom {
     const isEco = q === 'eco';
     const isUltra = q === 'ultra';
 
-    // Luminária de Piso da Sala (sempre acesa à noite como ponto aconchegante, mais rica no Alto/Ultra)
+    // Luminária de Piso da Sala (no Eco só liga quando o teto da sala está apagado à noite para manter <= 2 PointLights ativos)
     if (this.floorLampLight) {
-      this.floorLampLight.intensity = isNight ? (isEco ? 1.55 : isUltra ? 2.15 : 1.9) : 0.6;
+      this.floorLampLight.intensity = isNight
+        ? (isEco ? (this.livingLightOn ? 0 : 1.75) : isUltra ? 2.15 : 1.9)
+        : (isEco ? 0 : 0.6);
+      this.floorLampLight.visible = this.floorLampLight.intensity > 0.01;
     }
     if (this.lampShadeMat) {
       this.lampShadeMat.emissiveIntensity = isNight ? (isUltra ? 1.35 : 1.15) : 0.4;
     }
 
-    // Luz de Teto da Sala (controlada pelo interruptor da Sala)
+    // Luz de Teto da Sala (controlada pelo interruptor da Sala — sem cubemap shadow 6-pass!)
     if (this.livingCeilingLight) {
-      const livingBase = isNight ? (isEco ? 2.85 : isUltra ? 2.65 : 2.45) : (isEco ? 0.95 : 0.85);
+      const livingBase = isNight ? (isEco ? 2.95 : isUltra ? 2.75 : 2.55) : (isEco ? 0.95 : 0.85);
       this.livingCeilingLight.intensity = this.livingLightOn ? livingBase : 0;
-      this.livingCeilingLight.castShadow = isUltra && this.livingLightOn;
+      this.livingCeilingLight.visible = this.livingCeilingLight.intensity > 0.01;
+      this.livingCeilingLight.castShadow = false;
     }
     if (this.livingBulbMat) {
       this.livingBulbMat.emissiveIntensity = this.livingLightOn ? (isNight ? (isUltra ? 1.5 : 1.25) : 0.65) : 0.04;
@@ -986,8 +992,9 @@ export class LivingKitchenRoom {
 
     // Luz de Teto da Cozinha (controlada pelos interruptores da Cozinha)
     if (this.kitchenLight) {
-      const kitchenBase = isNight ? (isEco ? 2.8 : isUltra ? 2.6 : 2.4) : (isEco ? 0.95 : 0.85);
+      const kitchenBase = isNight ? (isEco ? 2.85 : isUltra ? 2.65 : 2.45) : (isEco ? 0.95 : 0.85);
       this.kitchenLight.intensity = this.kitchenLightOn ? kitchenBase : 0;
+      this.kitchenLight.visible = this.kitchenLight.intensity > 0.01;
     }
     if (this.kitchenBulbMat) {
       this.kitchenBulbMat.emissiveIntensity = this.kitchenLightOn ? (isNight ? (isUltra ? 1.5 : 1.25) : 0.65) : 0.04;

@@ -28,15 +28,27 @@ if (!fs.existsSync(manifestPath)) {
   throw new Error('AndroidManifest.xml not found. Run `npx cap add android` first.');
 }
 
-// 1) Patch AndroidManifest.xml -> sensorLandscape
+// 1) Patch AndroidManifest.xml -> sensorLandscape + hardwareAccelerated="true"
 let manifest = fs.readFileSync(manifestPath, 'utf8');
+let manifestChanged = false;
 if (!manifest.includes('android:screenOrientation=')) {
   manifest = manifest.replace(
     /<activity\s+([^>]*android:name="\.MainActivity")/,
     '<activity android:screenOrientation="sensorLandscape" $1'
   );
-  fs.writeFileSync(manifestPath, manifest, 'utf8');
+  manifestChanged = true;
   console.log('✅ Patched AndroidManifest.xml with android:screenOrientation="sensorLandscape"');
+}
+if (!manifest.includes('android:hardwareAccelerated=')) {
+  manifest = manifest.replace(
+    /<application\s+/,
+    '<application android:hardwareAccelerated="true" '
+  );
+  manifestChanged = true;
+  console.log('✅ Patched AndroidManifest.xml with android:hardwareAccelerated="true"');
+}
+if (manifestChanged) {
+  fs.writeFileSync(manifestPath, manifest, 'utf8');
 }
 
 // 2) Patch MainActivity.java -> Immersive fullscreen + keep screen on

@@ -13,16 +13,16 @@
 
 import * as THREE from 'three';
 import { CozyAudioManager } from './audio.js';
-import { FirstPersonControls3D } from './controls3d.js';
+import { FirstPersonControls3D } from './controls3d.js?v=71';
 import { ShortcutsBook } from './shortcuts-book.js';
 import { ChallengesManager } from './challenges.js';
 import { ExcelDesktopApp } from './excel-app.js';
 import { DeskOSApp } from './deskos.js';
 import { InputOverlay } from './input-overlay.js';
-import { PBRTextureLibrary } from './textures-pbr.js';
-import { TrophyShelf3D } from './trophies3d.js';
-import { LivingKitchenRoom } from './rooms/living-kitchen.js';
-import { Inventory3DManager } from './inventory3d.js';
+import { PBRTextureLibrary } from './textures-pbr.js?v=71';
+import { TrophyShelf3D } from './trophies3d.js?v=71';
+import { LivingKitchenRoom } from './rooms/living-kitchen.js?v=71';
+import { Inventory3DManager } from './inventory3d.js?v=71';
 import { Printer3DManager } from './printer3d.js';
 import { evaluateCell, formatPtBrNumber, parsePtBrNumber } from './formula-engine.js';
 
@@ -34,37 +34,59 @@ const QUALITY_CONFIG = {
   eco: {
     label: 'Eco',
     icon: '🔋',
-    maxDpr: 1.0,
+    maxDpr: 0.78,
+    shadows: false,
     shadowSize: 512,
     anisotropy: 1,
+    trilinear: false,
     lightShaft: false,
     dustCount: 0,
-    exposure: 1.02,
-    toast: 'Qualidade Econômica · Sombras 512px e máxima bateria 🔋'
+    exposure: 1.04,
+    toast: 'Qualidade Econômica · 60 FPS máximo (sem sombras dinâmicas) 🔋'
   },
   high: {
     label: 'Alto',
     icon: '⚡',
-    maxDpr: 1.5,
+    maxDpr: 1.0,
+    shadows: true,
     shadowSize: 1024,
-    anisotropy: 4,
+    anisotropy: 2,
+    trilinear: false,
     lightShaft: true,
-    dustCount: 20,
+    dustCount: 12,
     exposure: 1.08,
-    toast: 'Qualidade Alta · PBR completo e 60fps estáveis ⚡'
+    toast: 'Qualidade Alta · PBR completo + sombras estáticas 1024px ⚡'
   },
   ultra: {
     label: 'Ultra',
     icon: '✨',
-    maxDpr: 2.0,
+    maxDpr: 1.28,
+    shadows: true,
     shadowSize: 2048,
-    anisotropy: 8,
+    anisotropy: 4,
+    trilinear: true,
     lightShaft: true,
-    dustCount: 32,
+    dustCount: 24,
     exposure: 1.12,
-    toast: 'Qualidade Ultra · Sombras 2048px, reflexos PBR e feixe rico ✨'
+    toast: 'Qualidade Ultra · PBR nítido + sombras 2048px e reflexos ✨'
   }
 };
+
+function createContactShadowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createRadialGradient(64, 64, 14, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(15, 10, 6, 0.58)');
+  grad.addColorStop(0.55, 'rgba(15, 10, 6, 0.24)');
+  grad.addColorStop(1, 'rgba(15, 10, 6, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 function createLightShaftTexture() {
   const c = document.createElement('canvas');
@@ -406,7 +428,8 @@ export class CozyRoomScene {
             placeSurfaces: this.bedroomPlaceSurfaces
           }
       ),
-      onToast: (msg) => this.showRoomToast(msg)
+      onToast: (msg) => this.showRoomToast(msg),
+      onSceneChanged: () => this.requestShadowBake()
     });
 
     for (const spec of this.bedroomPortableSpecs) {
@@ -431,6 +454,13 @@ export class CozyRoomScene {
     // Restaura posições salvas dos objetos, alimentos consumidos e hotbar do localStorage
     this.inventory.restoreState();
 
+    // Sombras de contato baked (custo ~0ms na GPU — dá profundidade mesmo no modo Eco)
+    this.addAllContactShadows();
+
+    // Congela matrizes de objetos puramente estáticos (economiza CPU por frame no Snapdragon 680)
+    this.freezeStaticRoomMatrices();
+
+    this.lastClockSec = -1;
     this.applyLightingAndWeather();
     this.applyQuality(this.quality, false);
     this.applyFpsBadgeVisibility();
@@ -481,22 +511,112 @@ export class CozyRoomScene {
 
   initRenderer() {
     try {
+      const isMobile = (navigator.maxTouchPoints > 0) || Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+      this.isMobileGpu = isMobile;
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
-        antialias: true,
+        antialias: !isMobile,
+        precision: isMobile ? 'mediump' : 'highp',
+        stencil: false,
+        preserveDrawingBuffer: false,
         powerPreference: 'high-performance'
       });
       const cfg = QUALITY_CONFIG[this.quality] || QUALITY_CONFIG.high;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxDpr));
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
-      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.enabled = Boolean(cfg.shadows);
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      // Sombras estáticas on-demand (baked sob demanda: 0ms/frame andando pelo quarto!)
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.shadowMap.needsUpdate = true;
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = cfg.exposure;
     } catch {
       this.renderer = null;
     }
+  }
+
+  requestShadowBake() {
+    if (this.renderer?.shadowMap?.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
+  addAllContactShadows() {
+    const tex = createContactShadowTexture();
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false
+    });
+    const addQuad = (parent, x, z, w, d) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(x, 0.004, z);
+      parent.add(m);
+    };
+
+    // Quarto: escrivaninha, cama, cadeira, estante de troféus, mesa da impressora
+    addQuad(this.bedroomGroup, 0, -2.42, 2.85, 1.25);
+    addQuad(this.bedroomGroup, -2.82, 0.6, 1.85, 2.5);
+    addQuad(this.bedroomGroup, 0.85, -1.5, 0.85, 0.85);
+    addQuad(this.bedroomGroup, 3.35, 0.25, 0.72, 1.72);
+    addQuad(this.bedroomGroup, 2.02, -2.52, 0.92, 0.82);
+
+    // Sala & Cozinha: sofá, mesa de centro, rack TV, geladeira, mesa bistrô
+    addQuad(this.livingKitchen.group, -2.0, 0.95, 2.65, 1.22);
+    addQuad(this.livingKitchen.group, -2.0, -0.45, 1.42, 0.9);
+    addQuad(this.livingKitchen.group, -2.0, -3.05, 2.35, 0.75);
+    addQuad(this.livingKitchen.group, 1.35, -2.96, 1.08, 0.98);
+    addQuad(this.livingKitchen.group, 2.15, 1.35, 1.15, 1.15);
+  }
+
+  freezeStaticRoomMatrices() {
+    const dynamicRoots = new Set();
+    const addDyn = (obj) => { if (obj) dynamicRoots.add(obj); };
+
+    addDyn(this.pcFanMesh);
+    if (this.clockHands) {
+      addDyn(this.clockHands.hour);
+      addDyn(this.clockHands.minute);
+      addDyn(this.clockHands.second);
+    }
+    for (const p of this.steamParticles) addDyn(p);
+    for (const p of this.dustParticles) addDyn(p);
+    for (const sw of this.bedroomSwitches) addDyn(sw.rocker);
+    if (this.trophyShelf?.trophySlots) {
+      for (const slot of Object.values(this.trophyShelf.trophySlots)) {
+        addDyn(slot.group);
+      }
+    }
+    if (this.printer?.group) addDyn(this.printer.group);
+    if (this.livingKitchen) {
+      addDyn(this.livingKitchen.fridgeDoorPivot);
+      for (const p of this.livingKitchen.brewSteam) addDyn(p);
+      for (const sw of this.livingKitchen.livingSwitches) addDyn(sw.rocker);
+      for (const sw of this.livingKitchen.kitchenSwitches) addDyn(sw.rocker);
+    }
+    if (this.inventory) {
+      for (const item of this.inventory.items.values()) addDyn(item.mesh);
+    }
+
+    const walkFreeze = (node, isRoot) => {
+      if (dynamicRoots.has(node)) return;
+      node.updateMatrix();
+      if (!isRoot && !node.isLight) {
+        node.matrixAutoUpdate = false;
+      }
+      for (const child of node.children) {
+        walkFreeze(child, false);
+      }
+    };
+
+    this.bedroomGroup.updateMatrixWorld(true);
+    this.livingKitchen.group.updateMatrixWorld(true);
+    walkFreeze(this.bedroomGroup, true);
+    walkFreeze(this.livingKitchen.group, true);
   }
 
   initLights() {
@@ -516,11 +636,10 @@ export class CozyRoomScene {
     this.sunLight.shadow.camera.bottom = -5;
     this.scene.add(this.sunLight);
 
-    // Luzes dedicadas do Quarto (ficam dentro de bedroomGroup para sumirem ao ir para a Sala)
+    // Luzes dedicadas do Quarto (posicionada em Y=2.68 para não granular o teto e sem cubemap shadow 6-pass!)
     this.bedroomCeilingLight = new THREE.PointLight(0xfff1d6, 1.45, 12.5, 1.08);
-    this.bedroomCeilingLight.position.set(0, 2.92, -0.2);
-    this.bedroomCeilingLight.shadow.mapSize.set(512, 512);
-    this.bedroomCeilingLight.shadow.bias = -0.0012;
+    this.bedroomCeilingLight.position.set(0, 2.68, -0.2);
+    this.bedroomCeilingLight.castShadow = false;
     this.bedroomGroup.add(this.bedroomCeilingLight);
 
     this.lampLight = new THREE.PointLight(0xffb454, 0.78, 6.2, 1.5);
@@ -572,10 +691,10 @@ export class CozyRoomScene {
     g.add(floor);
     this.addBedroomPlaceSurface(floor);
 
-    // Teto
+    // Teto (sem normalMap para eliminar ruído escuro em ângulo rasante da luminária)
     const ceiling = new THREE.Mesh(
       new THREE.PlaneGeometry(7.4, 6.4),
-      pbr.makePlaster({ color: 0xfdf8f0, repeat: [4, 3], roughness: 0.96 })
+      pbr.makePlaster({ color: 0xfdf8f0, repeat: [4, 3], roughness: 0.96, useNormal: false })
     );
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.y = 3.1;
@@ -648,16 +767,15 @@ export class CozyRoomScene {
     windowGlass.position.set(0, 1.88, -3.17);
     windowGroup.add(windowGlass);
 
-    // Reflexo sutil do vidro da janela (PBR clearcoat)
+    // Reflexo sutil do vidro da janela (otimizado para GPU mobile)
     const glassSheen = new THREE.Mesh(
       new THREE.PlaneGeometry(2.3, 1.45),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xffffff,
         transparent: true,
         opacity: 0.12,
-        roughness: 0.08,
-        metalness: 0.1,
-        clearcoat: 1.0,
+        roughness: 0.1,
+        metalness: 0.15,
         depthWrite: false
       })
     );
@@ -896,12 +1014,12 @@ export class CozyRoomScene {
 
     const glassSide = new THREE.Mesh(
       new THREE.PlaneGeometry(0.34, 0.34),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0x0f172a,
         transparent: true,
         opacity: 0.42,
-        roughness: 0.08,
-        clearcoat: 1.0
+        roughness: 0.1,
+        metalness: 0.2
       })
     );
     glassSide.rotation.y = -Math.PI / 2;
@@ -981,7 +1099,7 @@ export class CozyRoomScene {
     handle.position.set(0.068, 0.075, 0);
     const espresso = new THREE.Mesh(
       new THREE.CylinderGeometry(0.054, 0.054, 0.008, 14),
-      new THREE.MeshPhysicalMaterial({ color: 0x3b1f10, roughness: 0.08, clearcoat: 1.0 })
+      new THREE.MeshStandardMaterial({ color: 0x3b1f10, roughness: 0.1, metalness: 0.12 })
     );
     espresso.position.y = 0.126;
 
@@ -1757,11 +1875,11 @@ export class CozyRoomScene {
       this.hemiLight.color.setHex(0x64748b);
       this.hemiLight.groundColor.setHex(0x1e293b);
       this.hemiLight.intensity = isEco
-        ? (this.isRaining ? 0.44 : 0.54)
+        ? (this.isRaining ? 0.48 : 0.58)
         : (this.isRaining ? 0.36 : 0.48);
       this.sunLight.color.setHex(0x93c5fd);
       this.sunLight.intensity = this.isRaining ? 0.14 : (isUltra ? 0.38 : 0.32);
-      this.screenLight.intensity = isUltra ? 0.88 : 0.72;
+      this.screenLight.intensity = isEco ? 0 : (isUltra ? 0.88 : 0.72);
       this.lightShaftMat.color.setHex(0x93c5fd);
       this.lightShaftMat.opacity = (this.isRaining ? 0.08 : 0.22) * ultraBoost;
     } else {
@@ -1769,22 +1887,25 @@ export class CozyRoomScene {
       this.hemiLight.color.setHex(this.isRaining ? 0xcbd5e1 : 0xfff4e0);
       this.hemiLight.groundColor.setHex(0x6b4f3a);
       this.hemiLight.intensity = isEco
-        ? (this.isRaining ? 0.72 : 0.94)
+        ? (this.isRaining ? 0.76 : 0.96)
         : (this.isRaining ? 0.66 : 0.88);
       this.sunLight.color.setHex(this.isRaining ? 0xcbd5e1 : 0xffe6b3);
       this.sunLight.intensity = this.isRaining ? 0.45 : (isUltra ? 1.28 : 1.2);
-      this.screenLight.intensity = 0.24;
+      this.screenLight.intensity = isEco ? 0 : 0.24;
       this.lightShaftMat.color.setHex(0xffe8a3);
       this.lightShaftMat.opacity = (this.isRaining ? 0.06 : 0.46) * ultraBoost;
     }
+    this.sunLight.visible = this.sunLight.intensity > 0.01;
+    this.screenLight.visible = this.screenLight.intensity > 0.01;
 
-    // Lâmpada de Teto do Quarto (controlada pelos interruptores do Quarto)
+    // Lâmpada de Teto do Quarto (controlada pelos interruptores do Quarto — sem cubemap shadow 6-pass!)
     if (this.bedroomCeilingLight) {
       const ceilBase = this.isNight
-        ? (isEco ? 2.75 : isUltra ? 2.65 : 2.45)
+        ? (isEco ? 2.85 : isUltra ? 2.75 : 2.55)
         : (isEco ? 0.92 : 0.82);
       this.bedroomCeilingLight.intensity = this.bedroomLightOn ? ceilBase : 0;
-      this.bedroomCeilingLight.castShadow = isUltra && this.bedroomLightOn;
+      this.bedroomCeilingLight.visible = this.bedroomCeilingLight.intensity > 0.01;
+      this.bedroomCeilingLight.castShadow = false;
     }
     if (this.bedroomCeilingBulbMat) {
       this.bedroomCeilingBulbMat.emissiveIntensity = this.bedroomLightOn
@@ -1794,11 +1915,13 @@ export class CozyRoomScene {
     }
 
     // Abajur independente
-    this.lampLight.intensity = this.lampOn ? (this.isNight ? (isUltra ? 2.3 : 2.0) : 0.85) : 0;
+    this.lampLight.intensity = this.lampOn ? (this.isNight ? (isUltra ? 2.3 : 2.0) : (isEco ? 0 : 0.85)) : 0;
+    this.lampLight.visible = this.lampLight.intensity > 0.01;
     this.lampShadeMat.emissiveIntensity = this.lampOn ? (this.isNight ? (isUltra ? 1.38 : 1.2) : 0.55) : 0.04;
 
     // Sincroniza Sala + Cozinha com o mesmo ciclo Dia/Noite, Chuva e Qualidade
     this.livingKitchen?.applyLightingAndWeather({ isNight: this.isNight, isRaining: this.isRaining });
+    this.requestShadowBake();
 
     // Atualiza HUD
     const dnIcon = document.getElementById('day-night-icon');
@@ -1827,13 +1950,14 @@ export class CozyRoomScene {
 
     if (this.renderer) {
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxDpr));
-      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.enabled = Boolean(cfg.shadows);
       this.renderer.toneMappingExposure = cfg.exposure;
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     }
 
-    if (this.sunLight?.shadow) {
-      if (this.sunLight.shadow.mapSize.x !== cfg.shadowSize) {
+    if (this.sunLight) {
+      this.sunLight.castShadow = Boolean(cfg.shadows);
+      if (this.sunLight.shadow && this.sunLight.shadow.mapSize.x !== cfg.shadowSize) {
         this.sunLight.shadow.mapSize.set(cfg.shadowSize, cfg.shadowSize);
         if (this.sunLight.shadow.map) {
           this.sunLight.shadow.map.dispose();
@@ -1842,7 +1966,8 @@ export class CozyRoomScene {
       }
     }
 
-    this.pbr?.setAnisotropy(cfg.anisotropy);
+    this.pbr?.setQualityDetail?.(valid);
+    this.pbr?.setAnisotropy?.(cfg.anisotropy, cfg.trilinear);
     if (this.lightShaft) this.lightShaft.visible = cfg.lightShaft;
     this.dustParticles.forEach((m, idx) => {
       m.visible = idx < cfg.dustCount;
@@ -1850,6 +1975,7 @@ export class CozyRoomScene {
 
     this.livingKitchen?.applyQuality(valid);
     this.applyLightingAndWeather();
+    this.requestShadowBake();
 
     const btn = document.getElementById('btn-quality-mode');
     const icon = document.getElementById('quality-icon');
@@ -2398,14 +2524,21 @@ export class CozyRoomScene {
 
       this.controls.update(dt);
       this.inventory?.update(dt, !this.isPaused && !this.isTransitioningRoom && !this.isSleeping);
-      this.animateSteam(dt);
+      const coffeeItem = this.inventory?.getItem('coffee');
+      if (!coffeeItem || coffeeItem.currentRoom === this.activeRoom || this.inventory?.getHeldItem()?.id === 'coffee') {
+        this.animateSteam(dt);
+      }
 
       if (this.activeRoom === 'bedroom') {
         if (!this.ecoMode) this.animateDust(dt);
         if (this.pcFanMesh) this.pcFanMesh.rotation.z -= dt * 5.2;
         this.trophyShelf?.animate(dt);
         this.printer?.animate(dt);
-        this.updateWallClock();
+        const secNow = Math.floor(now / 1000);
+        if (secNow !== this.lastClockSec) {
+          this.lastClockSec = secNow;
+          this.updateWallClock();
+        }
       } else {
         this.livingKitchen?.animate(dt);
       }

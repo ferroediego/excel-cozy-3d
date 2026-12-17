@@ -207,15 +207,13 @@ export class TrophyShelf3D {
     let spinner = null;
 
     if (style === 'emerald') {
-      // Troféu Esmeralda Excel — Prisma Cristal PhysicalMaterial!
-      const crystalMat = new THREE.MeshPhysicalMaterial({
+      // Troféu Esmeralda Excel — Prisma Cristal otimizado para GPU mobile
+      const crystalMat = new THREE.MeshStandardMaterial({
         color: 0x10b981,
         emissive: 0x065f46,
-        emissiveIntensity: 0.45,
-        roughness: 0.08,
-        metalness: 0.15,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.06,
+        emissiveIntensity: 0.5,
+        roughness: 0.12,
+        metalness: 0.25,
         envMapIntensity: 1.3
       });
       const collar = new THREE.Mesh(

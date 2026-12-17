@@ -13,7 +13,7 @@ const INVENTORY_STORAGE_KEY = 'excelCozy3d_v7_items';
 const MAX_SLOTS = 5;
 
 export class Inventory3DManager {
-  constructor({ scene, camera, audio, controls, getActiveRoom, getRoomContainer, onToast }) {
+  constructor({ scene, camera, audio, controls, getActiveRoom, getRoomContainer, onToast, onSceneChanged = null }) {
     this.scene = scene;
     this.camera = camera;
     this.audio = audio;
@@ -21,6 +21,7 @@ export class Inventory3DManager {
     this.getActiveRoom = getActiveRoom;
     this.getRoomContainer = getRoomContainer; // (roomName) => { group, interactables, placeSurfaces }
     this.onToast = onToast;
+    this.onSceneChanged = onSceneChanged;
 
     this.items = new Map(); // id -> item descriptor
     this.slots = new Array(MAX_SLOTS).fill(null);
@@ -32,6 +33,7 @@ export class Inventory3DManager {
     this.centerNdc = new THREE.Vector2(0, 0);
     this.normalMatrix = new THREE.Matrix3();
     this.tmpNormal = new THREE.Vector3();
+    this.ghostRaycastAccum = 0;
 
     // Âncora de mão em 1ª pessoa (presa à câmera, canto inferior direito)
     this.handAnchor = new THREE.Group();
@@ -255,6 +257,7 @@ export class Inventory3DManager {
     this.syncHandVisual();
     this.renderHotbar();
     this.controls?.updateRaycast();
+    this.onSceneChanged?.();
     this.saveState();
     this.onToast?.(`✋ Você pegou: ${item.icon} ${item.name}`);
     return true;
@@ -271,6 +274,7 @@ export class Inventory3DManager {
       const item = this.getHeldItem();
       if (item) this.placeRotationY = item.defaultRotY || 0;
     }
+    this.ghostRaycastAccum = 1; // força raycast imediato ao sacar item
     this.syncHandVisual();
     this.renderHotbar();
     this.saveState();
@@ -360,6 +364,7 @@ export class Inventory3DManager {
     this.syncHandVisual();
     this.renderHotbar();
     this.controls?.updateRaycast();
+    this.onSceneChanged?.();
     this.saveState();
     this.onToast?.(`⬇ ${held.icon} ${held.name} posicionado!`);
     return true;
@@ -407,6 +412,7 @@ export class Inventory3DManager {
     this.syncHandVisual();
     this.renderHotbar();
     this.controls?.updateRaycast();
+    this.onSceneChanged?.();
     this.saveState();
 
     if (item.onConsume) {
@@ -429,6 +435,7 @@ export class Inventory3DManager {
     if (count > 0) {
       this.saveState();
       this.controls?.updateRaycast();
+      this.onSceneChanged?.();
     }
     return count;
   }
@@ -444,12 +451,13 @@ export class Inventory3DManager {
 
     this.renderHotbar();
     this.controls?.updateRaycast();
+    this.onSceneChanged?.();
     this.saveState();
     this.onToast?.('↺ Todos os objetos e alimentos voltaram para os lugares originais!');
   }
 
   /* ========================================================================
-     ATUALIZAÇÃO POR FRAME: PRÉVIA FANTASMA DE POSICIONAMENTO
+     ATUALIZAÇÃO POR FRAME: PRÉVIA FANTASMA DE POSICIONAMENTO (THROTTLED 15Hz)
      ======================================================================== */
   update(dt, isRoomActive = true) {
     const held = this.getHeldItem();
@@ -459,8 +467,15 @@ export class Inventory3DManager {
       return;
     }
 
-    // Leve balanço aconchegante na mão
+    // Leve balanço aconchegante na mão + rotação suave do fantasma
     this.handAnchor.position.y = -0.25 + Math.sin(performance.now() * 0.003) * 0.006;
+    if (this.ghostGroup.visible) {
+      this.ghostGroup.rotation.y = this.placeRotationY;
+    }
+
+    this.ghostRaycastAccum += dt;
+    if (this.ghostRaycastAccum < 0.065) return;
+    this.ghostRaycastAccum = 0;
 
     const roomName = this.getActiveRoom();
     const container = this.getRoomContainer(roomName);

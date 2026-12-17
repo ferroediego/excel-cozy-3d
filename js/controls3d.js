@@ -74,11 +74,12 @@ export class FirstPersonControls3D {
     // Teclas opcionais desktop
     this.keys = new Set();
 
-    // Raycast central
+    // Raycast central (com throttle ~12Hz no loop contínuo para aliviar CPU mobile)
     this.raycaster = new THREE.Raycaster();
     this.raycaster.far = 4.6;
     this.centerNdc = new THREE.Vector2(0, 0);
     this.currentTargetId = null;
+    this.raycastAccum = 0;
 
     // Animação aconchegante de beber café / comer
     this.sipTimer = 0;
@@ -327,7 +328,11 @@ export class FirstPersonControls3D {
       this.applyCameraRotation();
     }
 
-    this.updateRaycast();
+    this.raycastAccum += dt;
+    if (this.raycastAccum >= 0.08) {
+      this.raycastAccum = 0;
+      this.updateRaycast();
+    }
   }
 
   setRoomData({ interactables, colliders, bounds }) {
