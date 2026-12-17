@@ -16,11 +16,21 @@ const INTERACT_LABELS = {
   pomodoro: 'Timer Pomodoro · Abrir',
   trophies: 'Estante de Troféus · Galeria & Certificado',
   speaker: 'Caixa de Som · Ligar/Pausar Música',
+  headphones: 'Fone de Ouvido',
+  desk_books: 'Livros de Estudo',
+  bed: 'Cama · Dormir / Descansar',
+  printer: 'Impressora 3D · Ver Impressão',
   door_to_living: 'Porta · Ir para Sala e Cozinha',
   door_to_bedroom: 'Porta · Voltar para o Quarto',
   coffee_maker: 'Cafeteira · Passar Café Fresquinho',
   living_tv: 'TV da Sala · Mudar Canal',
-  fridge: 'Geladeira · Abrir',
+  fridge_door: 'Geladeira · Abrir Porta',
+  fridge_restock: 'Geladeira · Reabastecer Alimentos',
+  food_sandwich: 'Sanduíche Natural · Comer',
+  food_apple: 'Maçã Vermelha · Comer',
+  food_juice: 'Suco de Laranja · Beber',
+  food_cake: 'Fatia de Bolo · Comer',
+  food_water: 'Água Gelada · Beber',
   living_window: 'Janela · Alternar Dia/Noite',
   switch_bedroom: 'Interruptor do Quarto · Ligar/Desligar Luz',
   switch_living: 'Interruptor da Sala · Ligar/Desligar Luz',
@@ -28,12 +38,24 @@ const INTERACT_LABELS = {
 };
 
 export class FirstPersonControls3D {
-  constructor({ camera, interactables, colliders, bounds = null, onInteract }) {
+  constructor({
+    camera,
+    interactables,
+    colliders,
+    bounds = null,
+    onInteract,
+    onPickup = null,
+    canPickup = null,
+    getLabel = null
+  }) {
     this.camera = camera;
     this.interactables = interactables;
     this.colliders = colliders;
     this.bounds = bounds || { minX: -3.1, maxX: 3.1, minZ: -2.65, maxZ: 2.65 };
     this.onInteract = onInteract;
+    this.onPickup = onPickup;
+    this.canPickup = canPickup;
+    this.getLabel = getLabel;
 
     this.enabled = true;
     this.yaw = 0;
@@ -58,7 +80,7 @@ export class FirstPersonControls3D {
     this.centerNdc = new THREE.Vector2(0, 0);
     this.currentTargetId = null;
 
-    // Animação aconchegante de beber café
+    // Animação aconchegante de beber café / comer
     this.sipTimer = 0;
     this.sipDuration = 0.9;
 
@@ -73,7 +95,8 @@ export class FirstPersonControls3D {
       crosshair: document.getElementById('crosshair'),
       interactPrompt: document.getElementById('interact-prompt'),
       interactLabel: document.getElementById('interact-label'),
-      btnInteract: document.getElementById('btn-interact')
+      btnInteract: document.getElementById('btn-interact'),
+      btnPickup: document.getElementById('btn-pickup')
     };
 
     this.camera.rotation.order = 'YXZ';
@@ -176,13 +199,18 @@ export class FirstPersonControls3D {
     lookZone?.addEventListener('pointerup', endLook);
     lookZone?.addEventListener('pointercancel', endLook);
 
-    // 3) Botão Interagir
+    // 3) Botão Interagir & Botão Pegar
+    const { btnPickup } = this.dom;
     btnInteract?.addEventListener('click', () => {
       if (!this.enabled || !this.currentTargetId) return;
       this.onInteract?.(this.currentTargetId);
     });
+    btnPickup?.addEventListener('click', () => {
+      if (!this.enabled || !this.currentTargetId) return;
+      this.onPickup?.(this.currentTargetId);
+    });
 
-    // 4) Fallback Desktop (WASD + E)
+    // 4) Fallback Desktop (WASD + E + F)
     window.addEventListener('keydown', (e) => {
       if (!this.enabled) return;
       const k = e.key.toLowerCase();
@@ -190,6 +218,8 @@ export class FirstPersonControls3D {
         this.keys.add(k);
       } else if (k === 'e' && this.currentTargetId) {
         this.onInteract?.(this.currentTargetId);
+      } else if (k === 'f' && this.currentTargetId && this.canPickup?.(this.currentTargetId)) {
+        this.onPickup?.(this.currentTargetId);
       }
     });
 
@@ -337,6 +367,18 @@ export class FirstPersonControls3D {
 
     let foundId = null;
     for (const hit of hits) {
+      // Ignora objetos realmente ocultos (ex.: itens já pegos ou consumidos)
+      let hidden = false;
+      let cur = hit.object;
+      while (cur) {
+        if (!cur.visible) {
+          hidden = true;
+          break;
+        }
+        cur = cur.parent;
+      }
+      if (hidden) continue;
+
       let obj = hit.object;
       while (obj) {
         if (obj.userData?.interactId) {
@@ -354,17 +396,27 @@ export class FirstPersonControls3D {
     }
   }
 
+  refreshInteractUi() {
+    this.syncInteractUi();
+  }
+
   syncInteractUi() {
-    const { crosshair, interactPrompt, interactLabel } = this.dom;
+    const { crosshair, interactPrompt, interactLabel, btnPickup } = this.dom;
     if (this.currentTargetId) {
       crosshair?.classList.add('targeting');
       if (interactLabel) {
-        interactLabel.textContent = INTERACT_LABELS[this.currentTargetId] || 'Objeto';
+        const custom = this.getLabel?.(this.currentTargetId);
+        interactLabel.textContent = custom || INTERACT_LABELS[this.currentTargetId] || 'Objeto';
+      }
+      if (btnPickup) {
+        const portable = Boolean(this.canPickup?.(this.currentTargetId));
+        btnPickup.classList.toggle('hidden', !portable);
       }
       interactPrompt?.classList.remove('hidden');
     } else {
       crosshair?.classList.remove('targeting');
       interactPrompt?.classList.add('hidden');
+      btnPickup?.classList.add('hidden');
     }
   }
 }

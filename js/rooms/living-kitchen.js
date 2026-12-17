@@ -24,6 +24,7 @@ export class LivingKitchenRoom {
     this.group.visible = false;
     this.interactables = [];
     this.colliders = [];
+    this.placeSurfaces = [];
     this.bounds = { minX: -3.92, maxX: 3.92, minZ: -3.02, maxZ: 3.02 };
     this.spawnPose = { pos: { x: 0, y: 1.54, z: 2.45 }, yaw: 0, pitch: -0.1 };
 
@@ -51,6 +52,13 @@ export class LivingKitchenRoom {
     this.livingSwitches = [];
     this.kitchenSwitches = [];
 
+    // Geladeira funcional (porta articulada + luz interna + prateleiras)
+    this.fridgeOpen = false;
+    this.fridgeDoorAngle = 0;
+    this.fridgeDoorPivot = null;
+    this.fridgeInteriorLight = null;
+    this.fridgeShelves = [];
+
     this.brewSteam = [];
     this.brewTimer = 0;
     this.brewLedMat = null;
@@ -59,6 +67,7 @@ export class LivingKitchenRoom {
   }
 
   registerInteractable(obj, id) {
+    obj.userData.interactId = id;
     obj.traverse((child) => {
       if (child.isMesh) {
         child.userData.interactId = id;
@@ -69,6 +78,11 @@ export class LivingKitchenRoom {
 
   addCollider(minX, maxX, minZ, maxZ) {
     this.colliders.push({ minX, maxX, minZ, maxZ });
+  }
+
+  addPlaceSurface(mesh) {
+    mesh.userData.placeSurface = true;
+    this.placeSurfaces.push(mesh);
   }
 
   build() {
@@ -83,6 +97,7 @@ export class LivingKitchenRoom {
     livingFloor.position.set(-1.75, 0, 0);
     livingFloor.receiveShadow = true;
     g.add(livingFloor);
+    this.addPlaceSurface(livingFloor);
 
     const kitchenFloor = new THREE.Mesh(
       new THREE.PlaneGeometry(3.5, 6.8),
@@ -92,6 +107,7 @@ export class LivingKitchenRoom {
     kitchenFloor.position.set(2.55, 0, 0);
     kitchenFloor.receiveShadow = true;
     g.add(kitchenFloor);
+    this.addPlaceSurface(kitchenFloor);
 
     // Teto suave
     const ceiling = new THREE.Mesh(
@@ -311,6 +327,7 @@ export class LivingKitchenRoom {
     ctTop.castShadow = true;
     ctTop.receiveShadow = true;
     g.add(ctTop);
+    this.addPlaceSurface(ctTop);
     for (const [lx, lz] of [[-2.5, -0.7], [-1.5, -0.7], [-2.5, -0.2], [-1.5, -0.2]]) {
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.02, 0.4, 10), metalDark);
       leg.position.set(lx, 0.2, lz);
@@ -403,6 +420,7 @@ export class LivingKitchenRoom {
     backTop.position.set(3.12, 0.91, -3.0);
     backTop.receiveShadow = true;
     g.add(backTop);
+    this.addPlaceSurface(backTop);
 
     // Armário aéreo acima da bancada fundo
     const upperCab = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.64, 0.4), cabinetWood);
@@ -421,6 +439,7 @@ export class LivingKitchenRoom {
     sideTop.position.set(3.9, 0.91, -0.75);
     sideTop.receiveShadow = true;
     g.add(sideTop);
+    this.addPlaceSurface(sideTop);
 
     // Pia inox + torneira curva (X: 3.9, Z: -1.65)
     const sink = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.03, 0.68), stainless);
@@ -441,33 +460,89 @@ export class LivingKitchenRoom {
     this.addCollider(1.9, 4.3, -3.4, -2.55);
     this.addCollider(3.42, 4.3, -2.65, 1.2);
 
-    // GELADEIRA INTERATIVA INOX PBR (X: 1.35, Z: -2.92)
-    const fridgeGroup = new THREE.Group();
-    const fridgeBody = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.98, 0.78), stainless);
-    fridgeBody.position.set(1.35, 0.99, -2.96);
-    fridgeBody.castShadow = true;
-    fridgeBody.receiveShadow = true;
-    fridgeGroup.add(fridgeBody);
+    // =========================================================================
+    // GELADEIRA FUNCIONAL OCA COM PORTA ARTICULADA + LUZ INTERNA + PRATELEIRAS
+    // =========================================================================
+    const innerWhite = this.pbr.makeCeramic({ color: 0xf8fafc, roughness: 0.25 });
+    const glassShelfMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.55,
+      roughness: 0.08,
+      clearcoat: 1.0
+    });
 
-    // Divisória das portas + puxadores + display LED azul
-    const doorGap = new THREE.Mesh(new THREE.BoxGeometry(0.87, 0.02, 0.02), metalDark);
-    doorGap.position.set(1.35, 1.32, -2.565);
-    fridgeGroup.add(doorGap);
+    const fx = 1.35;
+    const fz = -2.96;
+    const fridgeShell = new THREE.Group();
+
+    // Fundo, laterais, base e topo (gabinete oco)
+    const fBack = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.98, 0.06), stainless);
+    fBack.position.set(fx, 0.99, fz - 0.36);
+    const fInnerBack = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 1.84), innerWhite);
+    fInnerBack.position.set(fx, 0.99, fz - 0.325);
+    const fLeft = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.98, 0.76), stainless);
+    fLeft.position.set(fx - 0.402, 0.99, fz);
+    const fRight = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.98, 0.76), stainless);
+    fRight.position.set(fx + 0.402, 0.99, fz);
+    const fTop = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.06, 0.76), stainless);
+    fTop.position.set(fx, 1.95, fz);
+    const fBottom = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.14, 0.76), stainless);
+    fBottom.position.set(fx, 0.07, fz);
+    fridgeShell.add(fBack, fInnerBack, fLeft, fRight, fTop, fBottom);
+
+    // 2 Prateleiras internas de vidro (superfícies de colocação quando aberta)
+    for (const sy of [0.72, 1.24]) {
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.024, 0.64), glassShelfMat);
+      shelf.position.set(fx, sy, fz + 0.02);
+      shelf.visible = false; // visível apenas com a porta aberta para não interceptar raycast
+      fridgeShell.add(shelf);
+      this.fridgeShelves.push(shelf);
+      this.addPlaceSurface(shelf);
+    }
+
+    // Botão interno "🛒 Reabastecer" no fundo superior da geladeira
+    const restockBtn = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.075, 0.025),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x16a34a, emissiveIntensity: 0.45 })
+    );
+    restockBtn.position.set(fx, 1.74, fz - 0.31);
+    fridgeShell.add(restockBtn);
+    this.registerInteractable(restockBtn, 'fridge_restock');
+
+    // Luz interna fria da geladeira (acende ao abrir a porta)
+    this.fridgeInteriorLight = new THREE.PointLight(0xeef6ff, 0, 3.0, 1.4);
+    this.fridgeInteriorLight.position.set(fx, 1.66, fz + 0.04);
+    fridgeShell.add(this.fridgeInteriorLight);
+
+    g.add(fridgeShell);
+
+    // Porta articulada da geladeira (dobradiça na lateral direita X = fx + 0.42, Z = fz + 0.38)
+    this.fridgeDoorPivot = new THREE.Group();
+    this.fridgeDoorPivot.position.set(fx + 0.42, 0, fz + 0.38);
+
+    const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.94, 0.05), stainless);
+    doorPanel.position.set(-0.425, 0.99, 0.025);
+    doorPanel.castShadow = true;
+    doorPanel.receiveShadow = true;
+
+    const doorGap = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.02, 0.02), metalDark);
+    doorGap.position.set(-0.425, 1.32, 0.052);
 
     for (const py of [1.55, 0.98]) {
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.34, 0.05), metalDark);
-      handle.position.set(1.02, py, -2.54);
-      fridgeGroup.add(handle);
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.34, 0.055), metalDark);
+      handle.position.set(-0.76, py, 0.075);
+      this.fridgeDoorPivot.add(handle);
     }
     const disp = new THREE.Mesh(
       new THREE.BoxGeometry(0.16, 0.22, 0.02),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x38bdf8, emissiveIntensity: 0.45 })
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x38bdf8, emissiveIntensity: 0.55 })
     );
-    disp.position.set(1.38, 1.56, -2.565);
-    fridgeGroup.add(disp);
+    disp.position.set(-0.39, 1.56, 0.052);
 
-    g.add(fridgeGroup);
-    this.registerInteractable(fridgeGroup, 'fridge');
+    this.fridgeDoorPivot.add(doorPanel, doorGap, disp);
+    g.add(this.fridgeDoorPivot);
+    this.registerInteractable(this.fridgeDoorPivot, 'fridge_door');
     this.addCollider(0.84, 1.88, -3.4, -2.48);
 
     // CAFETEIRA INTERATIVA PBR NA BANCADA (X: 3.74, Y: 0.94, Z: -0.45)
@@ -542,16 +617,135 @@ export class LivingKitchenRoom {
     g.add(cmGroup);
     this.registerInteractable(cmGroup, 'coffee_maker');
 
-    // Mesa bistrô pequena com 2 bancos na cozinha (X: 2.0, Z: 1.35)
+    // Mesa bistrô pequena na cozinha (X: 2.15, Z: 1.35)
     const bistroTop = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.05, 18), cabinetWood);
     bistroTop.position.set(2.15, 0.78, 1.35);
     bistroTop.castShadow = true;
     bistroTop.receiveShadow = true;
     g.add(bistroTop);
+    this.addPlaceSurface(bistroTop);
     const bistroLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 0.76, 12), metalDark);
     bistroLeg.position.set(2.15, 0.38, 1.35);
     g.add(bistroLeg);
     this.addCollider(1.55, 2.75, 0.75, 1.95);
+  }
+
+  /** Constrói os 5 alimentos 3D PBR dentro da geladeira e registra no Inventory3DManager */
+  registerFridgeFoods(inventory) {
+    const pbr = this.pbr;
+
+    // 1) Sanduíche Natural
+    const sandwich = new THREE.Group();
+    const breadMat = pbr.makeFabric({ color: 0xe6b87d, roughness: 0.86 });
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.09, 0.014, 16), pbr.makeCeramic({ color: 0xffffff }));
+    plate.position.y = 0.007;
+    const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.02, 0.12), breadMat);
+    b1.position.y = 0.024;
+    const lettuce = new THREE.Mesh(new THREE.BoxGeometry(0.138, 0.012, 0.128), new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.7 }));
+    lettuce.position.y = 0.039;
+    const cheese = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.01, 0.12), new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 }));
+    cheese.position.y = 0.049;
+    const tomato = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.01, 12), new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35 }));
+    tomato.position.y = 0.058;
+    const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.02, 0.12), breadMat);
+    b2.position.y = 0.072;
+    const swHit = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.22), new THREE.MeshBasicMaterial({ visible: false }));
+    swHit.position.y = 0.06;
+    sandwich.add(plate, b1, lettuce, cheese, tomato, b2, swHit);
+
+    // 2) Maçã Vermelha
+    const apple = new THREE.Group();
+    const appleBody = new THREE.Mesh(new THREE.SphereGeometry(0.056, 16, 14), pbr.makeCeramic({ color: 0xdc2626, roughness: 0.18 }));
+    appleBody.scale.set(1, 0.92, 1);
+    appleBody.position.y = 0.052;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.006, 0.028, 6), new THREE.MeshStandardMaterial({ color: 0x713f12 }));
+    stem.position.y = 0.11;
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.006, 0.016), new THREE.MeshStandardMaterial({ color: 0x22c55e }));
+    leaf.position.set(0.018, 0.114, 0);
+    leaf.rotation.z = 0.35;
+    const apHit = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.18), new THREE.MeshBasicMaterial({ visible: false }));
+    apHit.position.y = 0.06;
+    apple.add(appleBody, stem, leaf, apHit);
+
+    // 3) Suco de Laranja (Caixinha + canudo)
+    const juice = new THREE.Group();
+    const carton = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.165, 0.076), pbr.makeCeramic({ color: 0xf97316, roughness: 0.35 }));
+    carton.position.y = 0.082;
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.079, 0.042, 0.079), new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.5 }));
+    band.position.y = 0.095;
+    const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.065, 8), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+    straw.position.set(0.015, 0.19, 0);
+    straw.rotation.z = -0.25;
+    const jHit = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.16), new THREE.MeshBasicMaterial({ visible: false }));
+    jHit.position.y = 0.11;
+    juice.add(carton, band, straw, jHit);
+
+    // 4) Fatia de Bolo com Morango
+    const cake = new THREE.Group();
+    const cPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.085, 0.014, 16), pbr.makeCeramic({ color: 0xfff8eb }));
+    cPlate.position.y = 0.007;
+    const sponge = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.075, 3), pbr.makeFabric({ color: 0xfde68a, roughness: 0.82 }));
+    sponge.position.y = 0.052;
+    const frosting = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.022, 3), pbr.makeCeramic({ color: 0x5c3317, roughness: 0.22 }));
+    frosting.position.y = 0.096;
+    const berry = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 10), pbr.makeCeramic({ color: 0xe11d48, roughness: 0.2 }));
+    berry.position.y = 0.118;
+    const ckHit = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.18, 0.2), new THREE.MeshBasicMaterial({ visible: false }));
+    ckHit.position.y = 0.07;
+    cake.add(cPlate, sponge, frosting, berry, ckHit);
+
+    // 5) Garrafa de Água Gelada
+    const water = new THREE.Group();
+    const bottle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.038, 0.18, 14),
+      new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.72, roughness: 0.08, clearcoat: 1.0 })
+    );
+    bottle.position.y = 0.09;
+    const label = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.055, 14), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 }));
+    label.position.y = 0.095;
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.024, 12), new THREE.MeshStandardMaterial({ color: 0x0369a1 }));
+    cap.position.y = 0.192;
+    const wHit = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.16), new THREE.MeshBasicMaterial({ visible: false }));
+    wHit.position.y = 0.11;
+    water.add(bottle, label, cap, wHit);
+
+    const defs = [
+      { id: 'food_sandwich', name: 'Sanduíche Natural', icon: '🥪', mesh: sandwich, pos: { x: 1.14, y: 0.735, z: -2.92 }, useLabel: '🍴 Comer' },
+      { id: 'food_apple', name: 'Maçã Vermelha', icon: '🍎', mesh: apple, pos: { x: 1.37, y: 0.735, z: -2.86 }, useLabel: '🍴 Comer' },
+      { id: 'food_juice', name: 'Suco de Laranja', icon: '🧃', mesh: juice, pos: { x: 1.58, y: 0.735, z: -2.92 }, useLabel: '🥤 Beber' },
+      { id: 'food_cake', name: 'Fatia de Bolo', icon: '🍰', mesh: cake, pos: { x: 1.18, y: 1.255, z: -2.90 }, useLabel: '🍴 Comer' },
+      { id: 'food_water', name: 'Água Gelada', icon: '💧', mesh: water, pos: { x: 1.52, y: 1.255, z: -2.90 }, useLabel: '🥤 Beber' }
+    ];
+
+    for (const d of defs) {
+      const item = inventory.registerPortableItem({
+        id: d.id,
+        name: d.name,
+        icon: d.icon,
+        category: 'food',
+        mesh: d.mesh,
+        room: 'living-kitchen',
+        pos: d.pos,
+        rotY: 0,
+        bottomOffset: 0,
+        heldScale: 0.95,
+        heldOffset: [0, -0.05, 0],
+        ghostSize: [0.18, 0.15, 0.18],
+        useLabel: d.useLabel
+      });
+      inventory.attachMeshToRoom(item, 'living-kitchen', d.pos, 0);
+    }
+  }
+
+  toggleFridgeDoor() {
+    this.fridgeOpen = !this.fridgeOpen;
+    for (const sh of this.fridgeShelves) {
+      sh.visible = this.fridgeOpen;
+    }
+    if (this.fridgeInteriorLight) {
+      this.fridgeInteriorLight.intensity = this.fridgeOpen ? 1.85 : 0;
+    }
+    return this.fridgeOpen;
   }
 
   buildSyncedWindow({ x, y, z, rotY, w, h }) {
@@ -803,6 +997,20 @@ export class LivingKitchenRoom {
 
   animate(dt) {
     if (!this.group.visible) return;
+
+    // Animação suave da porta da geladeira (0 <-> +1.72 rad)
+    if (this.fridgeDoorPivot) {
+      const targetAngle = this.fridgeOpen ? 1.72 : 0;
+      const diff = targetAngle - this.fridgeDoorAngle;
+      if (Math.abs(diff) > 0.004) {
+        this.fridgeDoorAngle += diff * Math.min(1, dt * 8.5);
+        this.fridgeDoorPivot.rotation.y = this.fridgeDoorAngle;
+      } else if (this.fridgeDoorAngle !== targetAngle) {
+        this.fridgeDoorAngle = targetAngle;
+        this.fridgeDoorPivot.rotation.y = targetAngle;
+      }
+    }
+
     if (this.brewTimer > 0) {
       this.brewTimer = Math.max(0, this.brewTimer - dt);
     }

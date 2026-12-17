@@ -136,12 +136,13 @@ function createBlankWorkbook(name = 'Pasta1') {
 }
 
 export class ExcelDesktopApp {
-  constructor({ audio, challenges, onStandUp, onMinimizeToDeskOS = null, onWorkbookChanged = null }) {
+  constructor({ audio, challenges, onStandUp, onMinimizeToDeskOS = null, onWorkbookChanged = null, onPrintTo3D = null }) {
     this.audio = audio;
     this.challenges = challenges;
     this.onStandUp = onStandUp;
     this.onMinimizeToDeskOS = onMinimizeToDeskOS;
     this.onWorkbookChanged = onWorkbookChanged;
+    this.onPrintTo3D = onPrintTo3D;
     this.inputOverlay = null;
 
     this.files = this.loadFiles();
@@ -757,6 +758,9 @@ export class ExcelDesktopApp {
       this.audio?.playClick();
       this.setPageOrientation('landscape');
       this.renderPrintPreview();
+    });
+    document.getElementById('btn-print-to-3d')?.addEventListener('click', () => {
+      this.printCurrentSheetTo3D();
     });
 
     // V4: Virtual Scrolling com rAF para planilhas grandes (Fixa8 A1:F5117)
@@ -4609,6 +4613,44 @@ export class ExcelDesktopApp {
     }
 
     this.notifyChallenges({ type: 'print_preview', orientation: orient, hasChart, sheetName: sheet.name });
+  }
+
+  printCurrentSheetTo3D() {
+    const sheet = this.getActiveSheet();
+    const paper = this.dom.printPaper;
+    if (!sheet || !this.workbook) return;
+
+    const orient = sheet.orientation === 'landscape' ? 'landscape' : 'portrait';
+    const activeChart = this.getSelectedChart() || (sheet.charts || [])[0] || null;
+    const rowsSnapshot = [];
+    if (!activeChart) {
+      const cols = Math.min(6, detectSheetColumns(sheet, this.workbook).length || 6);
+      for (let r = 1; r <= 12; r++) {
+        const row = [];
+        for (let c = 0; c < cols; c++) {
+          const id = `${colIndexToLetter(c)}${r}`;
+          const ev = evaluateCell(id, sheet, new Set(), this.workbook);
+          row.push(ev.ok ? String(ev.value ?? '') : ev.error);
+        }
+        rowsSnapshot.push(row);
+      }
+    }
+
+    const payload = {
+      title: activeChart?.title || `${this.workbook.name}.xlsx — ${sheet.name}`,
+      workbookName: this.workbook.name,
+      sheetName: sheet.name,
+      orientation: orient,
+      isChart: Boolean(activeChart),
+      chartType: activeChart?.type || 'column',
+      rowsSnapshot,
+      previewHtml: paper?.innerHTML || ''
+    };
+
+    if (this.onPrintTo3D) {
+      this.onPrintTo3D(payload);
+      this.showToast('🖨️ Documento enviado para a Impressora 3D no quarto!');
+    }
   }
 
   /* ========================================================================

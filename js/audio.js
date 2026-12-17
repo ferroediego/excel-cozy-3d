@@ -1,9 +1,40 @@
 /**
- * audio.js (V2) — Música ambiente em loop (assets/audio/bgm.mp3), chuva suave sintetizada
- * via Web Audio API, efeitos sonoros sutis e feedback tátil seguro (navigator.vibrate).
+ * audio.js (V7) — Música ambiente em loop + Playlist MP3 persistente em IndexedDB,
+ * chuva suave sintetizada via Web Audio API, efeitos sonoros V7 (pegar/colocar/comer/
+ * geladeira/impressora/dormir) e feedback tátil seguro (navigator.vibrate).
  */
 
 const AUDIO_STORAGE_KEY = 'excelCozy3d_audio_v2';
+const AUDIO_DB_NAME = 'ExcelCozyAudioDB';
+const AUDIO_STORE_NAME = 'custom_tracks';
+const DEFAULT_TRACK = {
+  id: 'default',
+  name: 'desk_by_the_window.mp3',
+  url: 'assets/audio/bgm.mp3',
+  builtin: true
+};
+
+function openAudioDB() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = indexedDB.open(AUDIO_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(AUDIO_STORE_NAME)) {
+          db.createObjectStore(AUDIO_STORE_NAME, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
 
 export class CozyAudioManager {
   constructor() {
@@ -16,14 +47,18 @@ export class CozyAudioManager {
     this.rainEnabled = this.prefs.rainEnabled;
     this.rainVolume = this.prefs.rainVolume;
 
+    this.playlist = [{ ...DEFAULT_TRACK }];
+    this.currentTrackIndex = 0;
+    this.onTrackChanged = null;
+
     this.ctx = null;
     this.rainNodes = null;
-    this.customObjectUrl = null;
     this.firstGestureBound = false;
 
     this.initBgmElement();
     this.bindUi();
     this.bindFirstGestureAutoplay();
+    this.loadSavedCustomTracks();
   }
 
   loadPrefs() {
@@ -32,7 +67,8 @@ export class CozyAudioManager {
       bgmMuted: false,
       sfxMuted: false,
       rainEnabled: false,
-      rainVolume: 0.35
+      rainVolume: 0.35,
+      currentTrackId: 'default'
     };
     try {
       const raw = localStorage.getItem(AUDIO_STORAGE_KEY);
@@ -43,7 +79,8 @@ export class CozyAudioManager {
         bgmMuted: Boolean(p.bgmMuted),
         sfxMuted: Boolean(p.sfxMuted),
         rainEnabled: Boolean(p.rainEnabled),
-        rainVolume: typeof p.rainVolume === 'number' ? Math.max(0, Math.min(1, p.rainVolume)) : 0.35
+        rainVolume: typeof p.rainVolume === 'number' ? Math.max(0, Math.min(1, p.rainVolume)) : 0.35,
+        currentTrackId: typeof p.currentTrackId === 'string' ? p.currentTrackId : 'default'
       };
     } catch {
       return defaults;
@@ -52,6 +89,7 @@ export class CozyAudioManager {
 
   savePrefs() {
     try {
+      const cur = this.getCurrentTrack();
       localStorage.setItem(
         AUDIO_STORAGE_KEY,
         JSON.stringify({
@@ -59,7 +97,8 @@ export class CozyAudioManager {
           bgmMuted: this.bgmUserPaused,
           sfxMuted: this.sfxMuted,
           rainEnabled: this.rainEnabled,
-          rainVolume: this.rainVolume
+          rainVolume: this.rainVolume,
+          currentTrackId: cur?.id || 'default'
         })
       );
     } catch {
@@ -67,9 +106,13 @@ export class CozyAudioManager {
     }
   }
 
+  getCurrentTrack() {
+    return this.playlist[this.currentTrackIndex] || this.playlist[0];
+  }
+
   initBgmElement() {
     if (typeof Audio === 'undefined') return;
-    this.bgm = new Audio('assets/audio/bgm.mp3');
+    this.bgm = new Audio(DEFAULT_TRACK.url);
     this.bgm.loop = true;
     this.bgm.preload = 'metadata';
     this.bgm.volume = this.volume;
@@ -81,11 +124,187 @@ export class CozyAudioManager {
     this.bgm.addEventListener('play', () => {
       this.bgmPlaying = true;
       this.syncUi();
+      this.onTrackChanged?.(this.getCurrentTrack(), true);
     });
     this.bgm.addEventListener('pause', () => {
       this.bgmPlaying = false;
       this.syncUi();
+      this.onTrackChanged?.(this.getCurrentTrack(), false);
     });
+    this.bgm.addEventListener('ended', () => {
+      if (this.playlist.length > 1) {
+        this.nextTrack(true);
+      }
+    });
+  }
+
+  /* ========================================================================
+     PLAYLIST MP3 PERSISTENTE EM INDEXEDDB (SOBREVIVE AO RELOAD & APK)
+     ======================================================================== */
+  async loadSavedCustomTracks() {
+    try {
+      const db = await openAudioDB();
+      if (!db) return;
+      const tracks = await new Promise((resolve, reject) => {
+        const tx = db.transaction(AUDIO_STORE_NAME, 'readonly');
+        const req = tx.objectStore(AUDIO_STORE_NAME).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      tracks.sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0));
+
+      for (const rec of tracks) {
+        if (!rec?.blob) continue;
+        const url = URL.createObjectURL(rec.blob);
+        this.playlist.push({
+          id: rec.id,
+          name: rec.name || 'Música Importada.mp3',
+          url,
+          builtin: false
+        });
+      }
+
+      this.updateBgmLoopMode();
+      const savedIdx = this.playlist.findIndex((t) => t.id === this.prefs.currentTrackId);
+      if (savedIdx > 0) {
+        this.selectTrack(savedIdx, false);
+      } else {
+        this.syncUi();
+      }
+    } catch {
+      // fallback silencioso caso IndexedDB esteja indisponível
+    }
+  }
+
+  async importAudioFiles(fileList) {
+    const files = Array.from(fileList || []).filter((f) => f && f.size > 0);
+    if (!files.length) return 0;
+
+    let db = null;
+    try {
+      db = await openAudioDB();
+    } catch {
+      db = null;
+    }
+
+    let firstAddedIdx = -1;
+    let addedCount = 0;
+
+    for (const file of files) {
+      const id = `track_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const cleanName = file.name || `Faixa_${this.playlist.length}.mp3`;
+      const url = URL.createObjectURL(file);
+
+      if (db) {
+        try {
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(AUDIO_STORE_NAME, 'readwrite');
+            tx.objectStore(AUDIO_STORE_NAME).put({
+              id,
+              name: cleanName,
+              blob: file,
+              addedAt: Date.now()
+            });
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        } catch {
+          // ainda funciona na sessão atual mesmo se quota de IndexedDB falhar
+        }
+      }
+
+      const idx = this.playlist.length;
+      this.playlist.push({ id, name: cleanName, url, builtin: false });
+      if (firstAddedIdx < 0) firstAddedIdx = idx;
+      addedCount += 1;
+    }
+
+    this.updateBgmLoopMode();
+    if (firstAddedIdx >= 0) {
+      this.selectTrack(firstAddedIdx, true);
+    } else {
+      this.syncUi();
+    }
+    return addedCount;
+  }
+
+  async removeCustomTrack(trackId) {
+    const idx = this.playlist.findIndex((t) => t.id === trackId && !t.builtin);
+    if (idx < 0) return false;
+
+    const removed = this.playlist[idx];
+    if (removed.url && removed.url.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(removed.url);
+      } catch {
+        // ignora
+      }
+    }
+    this.playlist.splice(idx, 1);
+
+    try {
+      const db = await openAudioDB();
+      if (db) {
+        await new Promise((resolve) => {
+          const tx = db.transaction(AUDIO_STORE_NAME, 'readwrite');
+          tx.objectStore(AUDIO_STORE_NAME).delete(trackId);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      }
+    } catch {
+      // ignora
+    }
+
+    this.updateBgmLoopMode();
+    if (this.currentTrackIndex === idx) {
+      this.selectTrack(Math.min(idx, this.playlist.length - 1), !this.bgmUserPaused);
+    } else if (this.currentTrackIndex > idx) {
+      this.currentTrackIndex -= 1;
+      this.savePrefs();
+      this.syncUi();
+    } else {
+      this.syncUi();
+    }
+    return true;
+  }
+
+  updateBgmLoopMode() {
+    if (!this.bgm) return;
+    // Se houver apenas 1 faixa, faz loop infinito; com playlist (>1), avança ao fim da música
+    this.bgm.loop = this.playlist.length <= 1;
+  }
+
+  selectTrack(index, autoplay = true) {
+    if (!this.playlist.length) return;
+    const clamped = ((index % this.playlist.length) + this.playlist.length) % this.playlist.length;
+    this.currentTrackIndex = clamped;
+    const track = this.playlist[clamped];
+
+    if (this.bgm && track) {
+      this.bgm.src = track.url;
+      this.bgm.volume = this.volume;
+      this.updateBgmLoopMode();
+      if (autoplay) {
+        this.bgmUserPaused = false;
+        this.bgm.play().catch(() => {});
+      }
+    }
+    this.savePrefs();
+    this.syncUi();
+    this.onTrackChanged?.(track, !this.bgmUserPaused);
+  }
+
+  nextTrack(autoplay = true) {
+    if (this.playlist.length <= 1) return this.getCurrentTrack();
+    this.selectTrack(this.currentTrackIndex + 1, autoplay);
+    return this.getCurrentTrack();
+  }
+
+  prevTrack(autoplay = true) {
+    if (this.playlist.length <= 1) return this.getCurrentTrack();
+    this.selectTrack(this.currentTrackIndex - 1, autoplay);
+    return this.getCurrentTrack();
   }
 
   bindFirstGestureAutoplay() {
@@ -113,7 +332,10 @@ export class CozyAudioManager {
     const popover = document.getElementById('audio-popover');
     const btnRoom = document.getElementById('btn-audio-popover');
     const btnPc = document.getElementById('btn-pc-audio');
+    const btnDesk = document.getElementById('btn-deskos-audio');
     const btnToggleBgm = document.getElementById('btn-bgm-toggle');
+    const btnPrev = document.getElementById('btn-bgm-prev');
+    const btnNext = document.getElementById('btn-bgm-next');
     const btnToggleSfx = document.getElementById('btn-sfx-toggle');
     const volSlider = document.getElementById('bgm-volume-slider');
     const btnRain = document.getElementById('btn-rain-audio');
@@ -138,14 +360,24 @@ export class CozyAudioManager {
         !popover.contains(e.target) &&
         e.target !== btnRoom &&
         e.target !== btnPc &&
+        e.target !== btnDesk &&
         !btnRoom?.contains(e.target) &&
-        !btnPc?.contains(e.target)
+        !btnPc?.contains(e.target) &&
+        !btnDesk?.contains(e.target)
       ) {
         popover.classList.add('hidden');
       }
     });
 
     btnToggleBgm?.addEventListener('click', () => this.toggleBgm());
+    btnPrev?.addEventListener('click', () => {
+      this.playClick();
+      this.prevTrack(true);
+    });
+    btnNext?.addEventListener('click', () => {
+      this.playClick();
+      this.nextTrack(true);
+    });
 
     btnToggleSfx?.addEventListener('click', () => {
       this.sfxMuted = !this.sfxMuted;
@@ -170,17 +402,14 @@ export class CozyAudioManager {
       fileInput?.click();
     });
 
-    fileInput?.addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
-      if (!file || !this.bgm) return;
-      if (this.customObjectUrl) URL.revokeObjectURL(this.customObjectUrl);
-      this.customObjectUrl = URL.createObjectURL(file);
-      this.bgm.src = this.customObjectUrl;
-      this.bgmUserPaused = false;
-      const trackEl = document.getElementById('bgm-track-name');
-      if (trackEl) trackEl.textContent = file.name;
-      this.bgm.play().catch(() => {});
-      this.syncUi();
+    fileInput?.addEventListener('change', async (e) => {
+      const files = e.target.files;
+      if (!files || !files.length) return;
+      const count = await this.importAudioFiles(files);
+      e.target.value = '';
+      if (count > 0) {
+        this.playStepDone();
+      }
     });
 
     this.syncUi();
@@ -240,7 +469,6 @@ export class CozyAudioManager {
     }
 
     try {
-      // Gera 2 segundos de ruído rosa filtrado para chuva calma na janela
       const sampleRate = ctx.sampleRate;
       const length = sampleRate * 2;
       const buffer = ctx.createBuffer(1, length, sampleRate);
@@ -302,9 +530,50 @@ export class CozyAudioManager {
     this.rainNodes = null;
   }
 
+  renderPlaylistUi() {
+    const listEl = document.getElementById('audio-playlist');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+
+    this.playlist.forEach((track, idx) => {
+      const row = document.createElement('div');
+      row.className = `audio-track-item ${idx === this.currentTrackIndex ? 'active' : ''}`;
+
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'audio-track-play';
+      playBtn.textContent = `${idx === this.currentTrackIndex ? '▶ ' : ''}${track.name}`;
+      playBtn.title = track.name;
+      playBtn.addEventListener('click', () => {
+        this.playClick();
+        this.selectTrack(idx, true);
+      });
+      row.appendChild(playBtn);
+
+      if (!track.builtin) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'audio-track-del';
+        delBtn.textContent = '×';
+        delBtn.title = 'Remover música da playlist';
+        delBtn.setAttribute('aria-label', `Remover ${track.name}`);
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.playClick();
+          this.removeCustomTrack(track.id);
+        });
+        row.appendChild(delBtn);
+      }
+
+      listEl.appendChild(row);
+    });
+  }
+
   syncUi() {
     if (typeof document === 'undefined') return;
     const btnToggleBgm = document.getElementById('btn-bgm-toggle');
+    const btnPrev = document.getElementById('btn-bgm-prev');
+    const btnNext = document.getElementById('btn-bgm-next');
     const btnToggleSfx = document.getElementById('btn-sfx-toggle');
     const volSlider = document.getElementById('bgm-volume-slider');
     const volPct = document.getElementById('bgm-volume-pct');
@@ -312,9 +581,12 @@ export class CozyAudioManager {
     const rainSlider = document.getElementById('rain-volume-slider');
     const rainPct = document.getElementById('rain-volume-pct');
     const hudIcon = document.getElementById('hud-audio-icon');
+    const trackNameEl = document.getElementById('bgm-track-name');
 
     const isOn = !this.bgmUserPaused && (this.bgmPlaying || !this.bgm?.paused);
-    if (btnToggleBgm) btnToggleBgm.textContent = isOn ? 'Pausar Música' : 'Ligar Música';
+    if (btnToggleBgm) btnToggleBgm.textContent = isOn ? '⏸ Pausar' : '▶ Tocar';
+    if (btnPrev) btnPrev.disabled = this.playlist.length <= 1;
+    if (btnNext) btnNext.disabled = this.playlist.length <= 1;
     if (btnToggleSfx) btnToggleSfx.textContent = this.sfxMuted ? 'Efeitos: OFF' : 'Efeitos: ON';
     if (volSlider) volSlider.value = String(Math.round(this.volume * 100));
     if (volPct) volPct.textContent = `${Math.round(this.volume * 100)}%`;
@@ -326,6 +598,9 @@ export class CozyAudioManager {
     if (rainSlider) rainSlider.value = String(Math.round(this.rainVolume * 100));
     if (rainPct) rainPct.textContent = `${Math.round(this.rainVolume * 100)}%`;
     if (hudIcon) hudIcon.textContent = this.bgmUserPaused && !this.rainEnabled ? '🔇' : '🎵';
+    if (trackNameEl) trackNameEl.textContent = this.getCurrentTrack()?.name || DEFAULT_TRACK.name;
+
+    this.renderPlaylistUi();
   }
 
   /* ========================================================================
@@ -465,6 +740,61 @@ export class CozyAudioManager {
     this._tone({ freq: 240, endFreq: 195, duration: 0.09, type: 'sine', volume: 0.05, delay: 0 });
     this._tone({ freq: 620, endFreq: 740, duration: 0.08, type: 'triangle', volume: 0.035, delay: 0.09 });
     this.vibrate(18);
+  }
+
+  playFridgeDoor(opening = true) {
+    if (opening) {
+      this._tone({ freq: 185, endFreq: 310, duration: 0.12, type: 'triangle', volume: 0.06, delay: 0 });
+      this._tone({ freq: 520, endFreq: 680, duration: 0.08, type: 'sine', volume: 0.04, delay: 0.08 });
+    } else {
+      this._tone({ freq: 280, endFreq: 120, duration: 0.1, type: 'triangle', volume: 0.07, delay: 0 });
+    }
+    this.vibrate(opening ? 18 : [14, 20, 22]);
+  }
+
+  playPickup() {
+    this._tone({ freq: 440, endFreq: 660, duration: 0.065, type: 'sine', volume: 0.06, delay: 0 });
+    this._tone({ freq: 660, endFreq: 840, duration: 0.055, type: 'triangle', volume: 0.045, delay: 0.055 });
+    this.vibrate(18);
+  }
+
+  playPlace() {
+    this._tone({ freq: 320, endFreq: 170, duration: 0.07, type: 'triangle', volume: 0.065, delay: 0 });
+    this._tone({ freq: 510, endFreq: 420, duration: 0.04, type: 'sine', volume: 0.035, delay: 0.05 });
+    this.vibrate([14, 20, 14]);
+  }
+
+  playEatCrunch() {
+    const bites = [
+      { freq: 310, endFreq: 160, delay: 0, duration: 0.06 },
+      { freq: 420, endFreq: 210, delay: 0.11, duration: 0.06 },
+      { freq: 360, endFreq: 190, delay: 0.22, duration: 0.07 },
+      { freq: 660, endFreq: 880, delay: 0.34, duration: 0.12 }
+    ];
+    for (const b of bites) {
+      this._tone({ ...b, type: 'triangle', volume: 0.06 });
+    }
+    this.vibrate([15, 35, 15, 35, 22]);
+  }
+
+  playPrinterJob() {
+    for (let i = 0; i < 4; i++) {
+      this._tone({ freq: 240 + (i % 2) * 80, endFreq: 300, duration: 0.07, type: 'sawtooth', volume: 0.028, delay: i * 0.11 });
+    }
+    this._tone({ freq: 784, endFreq: 1046.5, duration: 0.16, type: 'sine', volume: 0.065, delay: 0.48 });
+    this.vibrate([20, 40, 20, 40, 35]);
+  }
+
+  playSleepChime() {
+    const notes = [
+      { freq: 523.25, delay: 0, duration: 0.24 },
+      { freq: 659.25, delay: 0.18, duration: 0.24 },
+      { freq: 783.99, delay: 0.36, duration: 0.32 }
+    ];
+    for (const n of notes) {
+      this._tone({ ...n, type: 'sine', volume: 0.055 });
+    }
+    this.vibrate([20, 60, 25]);
   }
 
   playError() {

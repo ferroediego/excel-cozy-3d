@@ -4,20 +4,24 @@ Jogo 3D interativo em primeira pessoa otimizado para **celular na horizontal (`l
 
 Explore um **Quarto Cozy** e uma **Sala de Estar + Cozinha Integrada** renderizados com materiais **PBR reais (`512×512` PNG offline: Albedo + Normal + Roughness)** e reflexos via `PMREMGenerator` sincronizados com o ciclo **Dia/Noite** e **Chuva na janela**. Acompanhe seu progresso na **Estante de Troféus 3D** com **Certificado personalizável na parede**, passe um café fresquinho na cozinha, controle a música na caixa de som da mesa e sente-se no computador para usar o **DeskOS** e um **Excel Desktop PT-BR completo** em modo livre ou resolvendo **15 Desafios Práticos (Módulos 1–5 + 6 Desafios Extras e Chefões)**.
 
-## Recursos (V6 — Versão Definitiva)
+## Recursos (V7 — Casa 100% Interativa, Inventário 3D & Impressora Funcional)
 
+- **Sistema de Inventário 3D, Hotbar & Reorganização Livre (`inventory3d.js`):**
+  - **Hotbar compacta de 5 slots** na base da tela + visualização em 1ª pessoa na mão + botão contextual **`✋ Pegar`** ao mirar em qualquer objeto portátil (8 itens da escrivaninha, 5 alimentos da geladeira e até 5 folhas impressas).
+  - **Posicionamento livre com Prévia Fantasma & Rotação (`↻ 45°`):** transporte objetos entre o **Quarto** e a **Sala & Cozinha**, apoie em qualquer superfície plana (escrivaninha, mesinha da impressora, bancada da cozinha, mesa bistrô, mesa de centro, cama, prateleiras da geladeira aberta ou piso) com proteção anti-sobreposição e salvamento automático no `localStorage` (com botão **`↺ Resetar Posições dos Objetos`** no menu de Áudio).
+- **Geladeira Funcional & 5 Alimentos 3D (`rooms/living-kitchen.js`):**
+  - Porta articulada com abertura/fechamento animados, luz interna e 2 prateleiras de vidro abrigando **Sanduíche Natural**, **Maçã Vermelha**, **Suco de Laranja**, **Fatia de Bolo** e **Água Gelada** — todos pegáveis, posicionáveis em qualquer cômodo e consumíveis (com som e animação), reabastecidos automaticamente ao **dormir na cama** ou pelo botão interno da geladeira.
+- **Impressora 3D Funcional & Folhas Físicas (`printer3d.js` + `excel-app.js`):**
+  - Mesinha auxiliar + Impressora Multifuncional PBR ao lado da escrivaninha. Em **Excel → Arquivo → Imprimir**, o botão **`🖨️ Imprimir na Impressora 3D`** gera até **5 folhas físicas 3D** com miniatura real da planilha ou gráfico deslizando da bandeja — pegáveis, posicionáveis em qualquer mesa e legíveis em tela cheia (`#printed-sheet-modal`, com opção de descartar).
+- **Playlist MP3 Persistente em IndexedDB (`audio.js`):**
+  - Importe múltiplos arquivos `.mp3` / `.ogg` / `.wav` do dispositivo direto para o **IndexedDB** (permanecem salvos após recarregar ou reiniciar o APK), com controles **`⏮ Anterior` / `▶-⏸` / `⏭ Próxima`**, remoção individual e integração com a Caixa de Som 3D.
+- **Dormir na Cama & Iluminação Noturna com Interruptores (`scene3d.js`):**
+  - Interaja com a **Cama** para descansar com fade suave (*"💤 Descansando..."*), alternando **Dia ↔ Noite** e reabastecendo alimentos consumidos na geladeira.
+  - **Luminárias de teto PBR + 5 interruptores estratégicos** (2 no Quarto, 1 na Sala e 2 na Cozinha) com iluminação escalada nos níveis **`🔋 Eco` / `⚡ Alto` / `✨ Ultra`** e contador opcional de FPS.
 - **Salto Gráfico PBR 100% Offline (`textures-pbr.js` + `assets/textures/`):**
-  - 15 mapas PNG estáticos `512×512` sem emenda (*Albedo + Normal + Roughness*) para **Madeira**, **Tecido Tramado**, **Reboco**, **Metal Escovado** e **Cerâmica Brilhante** (zero custo de geração no boot, 100% offline no APK e GitHub Pages).
-  - `ACESFilmicToneMapping` + `SRGBColorSpace` + `PCFSoftShadowMap` + **`PMREMGenerator`** gerando reflexos reais Dia/Noite no monitor, cerâmica, metais, vidro da janela e troféus.
-  - **Seletor de Qualidade Gráfica em 3 Níveis no HUD:** `🔋 Eco` (`pixelRatio 1.0`, sombras `512px`), `⚡ Alto` (padrão, `pixelRatio <= 1.5`, sombras `1024px`) e `✨ Ultra` (`pixelRatio <= 2.0`, sombras `2048px`, feixe volumétrico e partículas extras), além de **contador opcional de FPS** (`#fps-badge`).
+  - 15 mapas PNG estáticos `512×512` sem emenda (*Albedo + Normal + Roughness*) para **Madeira**, **Tecido Tramado**, **Reboco**, **Metal Escovado** e **Cerâmica Brilhante**, com `ACESFilmicToneMapping`, `PCFSoftShadowMap` e `PMREMGenerator` Dia/Noite.
 - **Estante de Troféus 3D & Certificado Personalizável (`trophies3d.js`):**
-  - Conectada em tempo real às 5 conquistas da campanha (`mod1_2`, `mod3`, `official_course`, `formula_master`, `excel_master`): exibe silhuetas translúcidas quando bloqueadas e materializa troféus PBR brilhantes (Bronze, Prata, Cristal Esmeralda e Ouro Supremo) + **Quadro de Certificado Emoldurado na parede** quando desbloqueados.
-  - **Modal Galeria de Conquistas & Certificado em Tela Cheia:** mostra barra de progresso `X/15`, grade dos 5 troféus e visualização do Certificado com **edição do nome do aluno via mini-teclado virtual `#pc-keyboard`** (zero teclado nativo), persistido no `localStorage` e refletido ao vivo no quadro 3D.
-- **Quarto Vivo (`scene3d.js` + `controls3d.js`):**
-  - **Caixa de Som Bluetooth clicável na mesa** (liga/pausa a música lo-fi com LED verde/âmbar), **Relógio de Parede 3D funcional** sincronizado com a hora real do dispositivo, **Gabinete PC** com vidro lateral, LED e ventoinha giratória, suporte com fone de ouvido, livros empilhados, pôsteres `512×640` nítidos, **Abajur**, **Janela**, **Timer Pomodoro 3D**, **Xícara de Café**, **Caderno**, **Bloquinho** e **Monitor 3D ao vivo** (pausa total do WebGL ao entrar no PC).
-- **Sala de Estar + Cozinha Integrada (`rooms/living-kitchen.js`):**
-  - **Transição segura por Porta com fade suave (~350ms):** alterna entre **Quarto** e **Sala & Cozinha** mantendo estritamente **1 cômodo ativo na GPU** e trocando colisões AABB e limites de forma isolada.
-  - **Objetos interativos:** **Cafeteira Elétrica PBR** (animação/som de passar café fresquinho e enche a xícara do quarto com mais vapor), **TV 3D da Sala** (cicla *Lofi Cozy* → *Dicas de Fórmulas PT-BR* → *Standby*), **Geladeira Inox**, **Janelas sincronizadas (Dia/Noite + Chuva)** e **Porta de volta ao Quarto**.
+  - Conectada em tempo real às 5 conquistas da campanha (`mod1_2`, `mod3`, `official_course`, `formula_master`, `excel_master`) com edição do nome no Certificado via `#pc-keyboard` (zero teclado nativo).
 - **DeskOS — Sistema Operacional Simulado (`deskos.js`):**
   - Área de trabalho aconchegante com relógio/data ao vivo, barra de tarefas com menu **Iniciar** (*Excel*, *Meus Arquivos*, *Levantar do PC*) e **Explorador de Arquivos** (`Exercícios do Curso/`, `Desafios Extras/`, `Documentos/`).
 - **Excel Desktop PT-BR Completo (`excel-app.js`, `formula-engine.js`, `virtual-dataset.js`, `charts.js`):**

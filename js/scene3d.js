@@ -22,6 +22,8 @@ import { InputOverlay } from './input-overlay.js';
 import { PBRTextureLibrary } from './textures-pbr.js';
 import { TrophyShelf3D } from './trophies3d.js';
 import { LivingKitchenRoom } from './rooms/living-kitchen.js';
+import { Inventory3DManager } from './inventory3d.js';
+import { Printer3DManager } from './printer3d.js';
 import { evaluateCell, formatPtBrNumber, parsePtBrNumber } from './formula-engine.js';
 
 const ECO_STORAGE_KEY = 'excelCozy3d_eco_v2';
@@ -271,9 +273,12 @@ export class CozyRoomScene {
     // Estado multi-cômodo (apenas 1 cômodo visível na GPU por vez)
     this.activeRoom = 'bedroom'; // 'bedroom' | 'living-kitchen'
     this.isTransitioningRoom = false;
+    this.isSleeping = false;
     this.coffeeFresh = false;
     this.bedroomGroup = new THREE.Group();
     this.bedroomBounds = { minX: -3.1, maxX: 3.1, minZ: -2.65, maxZ: 2.65 };
+    this.bedroomPlaceSurfaces = [];
+    this.bedroomPortableSpecs = [];
 
     // Estado salvo da câmera antes de sentar no PC
     this.standingPose = { pos: new THREE.Vector3(0, 1.54, -0.35), yaw: 0, pitch: -0.15 };
@@ -305,6 +310,8 @@ export class CozyRoomScene {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 40);
     this.camera.position.copy(this.standingPose.pos);
+    // Adiciona câmera à cena para renderizar o objeto segurado na mão em 1ª pessoa
+    this.scene.add(this.camera);
 
     this.initRenderer();
     this.pbr = new PBRTextureLibrary(this.renderer);
@@ -313,6 +320,7 @@ export class CozyRoomScene {
     // Módulos integrados (inicializados antes dos cômodos para conectar TrophyShelf3D ao vivo)
     this.monitorMode = 'deskos';
     this.audio = new CozyAudioManager();
+    this.audio.onTrackChanged = () => this.updateSpeakerLed();
     this.book = new ShortcutsBook(this.audio);
     this.challenges = new ChallengesManager(this.audio, {
       onEnterPc: () => this.enterPcMode(true, { target: 'excel' }),
@@ -324,7 +332,8 @@ export class CozyRoomScene {
       challenges: this.challenges,
       onStandUp: () => this.exitPcMode('excel'),
       onMinimizeToDeskOS: () => this.switchPcToDeskOS(),
-      onWorkbookChanged: (wb) => this.updateMonitorFromExcel(wb, this.monitorMode)
+      onWorkbookChanged: (wb) => this.updateMonitorFromExcel(wb, this.monitorMode),
+      onPrintTo3D: (payload) => this.printer?.printDocument(payload)
     });
     this.challenges.attachExcel(this.excel);
     this.deskos = new DeskOSApp({
@@ -371,8 +380,56 @@ export class CozyRoomScene {
       interactables: this.interactables,
       colliders: this.colliders,
       bounds: this.bedroomBounds,
-      onInteract: (id) => this.handleObjectInteract(id)
+      onInteract: (id) => this.handleObjectInteract(id),
+      onPickup: (id) => this.inventory?.pickupItem(id),
+      canPickup: (id) => this.inventory?.isPortable(id),
+      getLabel: (id) => this.getDynamicInteractLabel(id)
     });
+
+    // Sistema V7 de Inventário 3D (Hotbar 5 slots + Pegar/Colocar/Girar entre cômodos)
+    this.inventory = new Inventory3DManager({
+      scene: this.scene,
+      camera: this.camera,
+      audio: this.audio,
+      controls: this.controls,
+      getActiveRoom: () => this.activeRoom,
+      getRoomContainer: (roomName) => (
+        roomName === 'living-kitchen'
+          ? {
+            group: this.livingKitchen.group,
+            interactables: this.livingKitchen.interactables,
+            placeSurfaces: this.livingKitchen.placeSurfaces
+          }
+          : {
+            group: this.bedroomGroup,
+            interactables: this.interactables,
+            placeSurfaces: this.bedroomPlaceSurfaces
+          }
+      ),
+      onToast: (msg) => this.showRoomToast(msg)
+    });
+
+    for (const spec of this.bedroomPortableSpecs) {
+      this.inventory.registerPortableItem(spec);
+    }
+    this.livingKitchen.registerFridgeFoods(this.inventory);
+
+    // Impressora 3D Funcional ao lado direito da escrivaninha + Folhas impressas salvas
+    this.printer = new Printer3DManager({
+      pbr: this.pbr,
+      audio: this.audio,
+      inventory: this.inventory,
+      onToast: (msg) => this.showRoomToast(msg)
+    });
+    this.printer.buildIntoBedroom(
+      this.bedroomGroup,
+      (obj, id) => this.registerBedroomInteractable(obj, id),
+      (minX, maxX, minZ, maxZ) => this.addBedroomCollider(minX, maxX, minZ, maxZ),
+      (mesh) => this.addBedroomPlaceSurface(mesh)
+    );
+
+    // Restaura posições salvas dos objetos, alimentos consumidos e hotbar do localStorage
+    this.inventory.restoreState();
 
     this.applyLightingAndWeather();
     this.applyQuality(this.quality, false);
@@ -397,7 +454,9 @@ export class CozyRoomScene {
       input: this.input,
       pbr: this.pbr,
       trophyShelf: this.trophyShelf,
-      livingKitchen: this.livingKitchen
+      livingKitchen: this.livingKitchen,
+      inventory: this.inventory,
+      printer: this.printer
     };
   }
 
@@ -487,6 +546,11 @@ export class CozyRoomScene {
     this.colliders.push({ minX, maxX, minZ, maxZ });
   }
 
+  addBedroomPlaceSurface(mesh) {
+    mesh.userData.placeSurface = true;
+    this.bedroomPlaceSurfaces.push(mesh);
+  }
+
   buildCozyRoom() {
     const g = this.bedroomGroup;
     const pbr = this.pbr;
@@ -506,6 +570,7 @@ export class CozyRoomScene {
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     g.add(floor);
+    this.addBedroomPlaceSurface(floor);
 
     // Teto
     const ceiling = new THREE.Mesh(
@@ -565,6 +630,7 @@ export class CozyRoomScene {
     rugInner.position.set(0, 0.012, -0.5);
     rugInner.receiveShadow = true;
     g.add(rugInner);
+    this.addBedroomPlaceSurface(rugInner);
 
     // =========================================================================
     // JANELA INTERATIVA (DIA/NOITE + CHUVA ANIMADA + FEIXE DE LUZ + POEIRA)
@@ -693,6 +759,7 @@ export class CozyRoomScene {
     deskTop.castShadow = true;
     deskTop.receiveShadow = true;
     deskGroup.add(deskTop);
+    this.addBedroomPlaceSurface(deskTop);
 
     // Friso frontal chanfrado da escrivaninha
     const deskTrim = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.028, 0.03), woodMat);
@@ -707,6 +774,7 @@ export class CozyRoomScene {
     deskMat.position.set(0, 0.824, -2.32);
     deskMat.receiveShadow = true;
     deskGroup.add(deskMat);
+    this.addBedroomPlaceSurface(deskMat);
 
     for (const [lx, lz] of [[-1.18, -2.8], [1.18, -2.8], [-1.18, -2.04], [1.18, -2.04]]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.76, 0.08), woodMat);
@@ -736,15 +804,16 @@ export class CozyRoomScene {
     g.add(chairGroup);
 
     // =========================================================================
-    // OBJETOS INTERATIVOS DA ESCRIVANINHA + QUARTO VIVO
+    // OBJETOS INTERATIVOS DA ESCRIVANINHA + QUARTO VIVO (PORTÁTEIS V7)
     // =========================================================================
 
-    // 1) ABAJUR DE MESA CLICÁVEL (interactId: 'lamp')
+    // 1) ABAJUR DE MESA CLICÁVEL E PORTÁTIL (interactId: 'lamp') — leva sua luz junto!
     const lampGroup = new THREE.Group();
+    lampGroup.position.set(-1.05, 0.82, -2.55);
     const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.08, 16), woodMat);
-    lampBase.position.set(-1.05, 0.86, -2.55);
+    lampBase.position.set(0, 0.04, 0);
     const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.34, 12), silverMetalMat);
-    lampStem.position.set(-1.05, 1.06, -2.55);
+    lampStem.position.set(0, 0.24, 0);
     this.lampShadeMat = new THREE.MeshStandardMaterial({
       color: 0xfde68a,
       emissive: 0xffa726,
@@ -752,11 +821,28 @@ export class CozyRoomScene {
       roughness: 0.65
     });
     const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.24, 16, 1, true), this.lampShadeMat);
-    lampShade.position.set(-1.05, 1.28, -2.55);
+    lampShade.position.set(0, 0.46, 0);
     lampShade.castShadow = true;
-    lampGroup.add(lampBase, lampStem, lampShade);
+    // Anexa a PointLight dentro do abajur para que a iluminação acompanhe onde o jogador colocá-lo!
+    if (this.lampLight.parent) this.lampLight.parent.remove(this.lampLight);
+    this.lampLight.position.set(0.04, 0.48, 0.14);
+    lampGroup.add(lampBase, lampStem, lampShade, this.lampLight);
     g.add(lampGroup);
     this.registerBedroomInteractable(lampGroup, 'lamp');
+    this.bedroomPortableSpecs.push({
+      id: 'lamp',
+      name: 'Abajur de Mesa',
+      icon: '💡',
+      category: 'prop',
+      mesh: lampGroup,
+      room: 'bedroom',
+      pos: { x: -1.05, y: 0.82, z: -2.55 },
+      rotY: 0,
+      bottomOffset: 0,
+      heldScale: 0.48,
+      heldOffset: [0, -0.14, 0],
+      ghostSize: [0.26, 0.48, 0.26]
+    });
 
     // 2) COMPUTADOR COM MONITOR 3D DINÂMICO + GABINETE COM LED & VENTOINHA (interactId: 'pc')
     const pcGroup = new THREE.Group();
@@ -864,6 +950,19 @@ export class CozyRoomScene {
     pomoGroup.add(pomoBody, pomoScreen, pomoBtn);
     g.add(pomoGroup);
     this.registerBedroomInteractable(pomoGroup, 'pomodoro');
+    this.bedroomPortableSpecs.push({
+      id: 'pomodoro',
+      name: 'Relógio Pomodoro',
+      icon: '🍅',
+      category: 'prop',
+      mesh: pomoGroup,
+      room: 'bedroom',
+      pos: { x: -0.56, y: 0.88, z: -2.52 },
+      rotY: 0.24,
+      bottomOffset: 0.06,
+      heldScale: 0.85,
+      ghostSize: [0.24, 0.12, 0.1]
+    });
 
     // 4) XÍCARA DE CAFÉ EM CERÂMICA PBR BRILHANTE + FUMACINHA (interactId: 'coffee')
     const coffeeGroup = new THREE.Group();
@@ -908,6 +1007,26 @@ export class CozyRoomScene {
 
     g.add(coffeeGroup);
     this.registerBedroomInteractable(coffeeGroup, 'coffee');
+    this.bedroomPortableSpecs.push({
+      id: 'coffee',
+      name: 'Xícara de Café',
+      icon: '☕',
+      category: 'prop',
+      mesh: coffeeGroup,
+      room: 'bedroom',
+      pos: { x: 0.58, y: 0.82, z: -2.18 },
+      rotY: 0,
+      bottomOffset: 0,
+      heldScale: 0.95,
+      heldOffset: [0, -0.05, 0],
+      ghostSize: [0.2, 0.14, 0.2],
+      useLabel: '☕ Beber',
+      onConsume: () => {
+        this.audio.playCoffeeSip();
+        this.controls.triggerSipAnimation();
+        this.showRoomToast('Ahhh... café quentinho direto da mão! ☕');
+      }
+    });
 
     // 5) CADERNO DE ATALHOS (interactId: 'notebook')
     const notebookGroup = new THREE.Group();
@@ -929,6 +1048,21 @@ export class CozyRoomScene {
     notebookGroup.add(nbCover, nbPages, nbSpine);
     g.add(notebookGroup);
     this.registerBedroomInteractable(notebookGroup, 'notebook');
+    this.bedroomPortableSpecs.push({
+      id: 'notebook',
+      name: 'Caderno de Atalhos',
+      icon: '📖',
+      category: 'prop',
+      mesh: notebookGroup,
+      room: 'bedroom',
+      pos: { x: -0.68, y: 0.835, z: -2.18 },
+      rotY: 0.18,
+      bottomOffset: 0.012,
+      heldScale: 0.7,
+      ghostSize: [0.38, 0.04, 0.28],
+      useLabel: '📖 Abrir',
+      onInspect: () => this.book.open()
+    });
 
     // 6) BLOQUINHO DE DESAFIOS (interactId: 'challenges')
     const notepadGroup = new THREE.Group();
@@ -954,6 +1088,21 @@ export class CozyRoomScene {
     notepadGroup.add(padBase, padHeader, pencil);
     g.add(notepadGroup);
     this.registerBedroomInteractable(notepadGroup, 'challenges');
+    this.bedroomPortableSpecs.push({
+      id: 'challenges',
+      name: 'Bloquinho de Desafios',
+      icon: '📋',
+      category: 'prop',
+      mesh: notepadGroup,
+      room: 'bedroom',
+      pos: { x: 0.86, y: 0.836, z: -2.14 },
+      rotY: -0.22,
+      bottomOffset: 0.015,
+      heldScale: 0.75,
+      ghostSize: [0.24, 0.04, 0.26],
+      useLabel: '📋 Abrir',
+      onInspect: () => this.challenges.openModal()
+    });
 
     // 7) CAIXA DE SOM BLUETOOTH NA MESA — QUARTO VIVO (interactId: 'speaker')
     const speakerGroup = new THREE.Group();
@@ -983,8 +1132,21 @@ export class CozyRoomScene {
     speakerGroup.add(spkBody, spkGrille, spkLed, spkHit);
     g.add(speakerGroup);
     this.registerBedroomInteractable(speakerGroup, 'speaker');
+    this.bedroomPortableSpecs.push({
+      id: 'speaker',
+      name: 'Caixa de Som',
+      icon: '🔊',
+      category: 'prop',
+      mesh: speakerGroup,
+      room: 'bedroom',
+      pos: { x: 0.76, y: 0.82, z: -2.56 },
+      rotY: -0.32,
+      bottomOffset: 0,
+      heldScale: 0.85,
+      ghostSize: [0.22, 0.12, 0.1]
+    });
 
-    // 8) SUPORTE COM FONE DE OUVIDO + LIVROS EMPILHADOS (QUARTO VIVO DECORATIVO)
+    // 8) SUPORTE COM FONE DE OUVIDO + LIVROS EMPILHADOS (PORTÁTEIS V7)
     const hpGroup = new THREE.Group();
     hpGroup.position.set(-0.34, 0.82, -2.6);
     const hpBase = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.014, 14), silverMetalMat);
@@ -1005,25 +1167,59 @@ export class CozyRoomScene {
       cup.position.set(sx, 0.18, 0);
       hpGroup.add(cup);
     }
-    hpGroup.add(hpBase, hpStem, hpBand);
+    const hpHit = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.18), new THREE.MeshBasicMaterial({ visible: false }));
+    hpHit.position.y = 0.14;
+    hpGroup.add(hpBase, hpStem, hpBand, hpHit);
     g.add(hpGroup);
+    this.registerBedroomInteractable(hpGroup, 'headphones');
+    this.bedroomPortableSpecs.push({
+      id: 'headphones',
+      name: 'Fone de Ouvido',
+      icon: '🎧',
+      category: 'prop',
+      mesh: hpGroup,
+      room: 'bedroom',
+      pos: { x: -0.34, y: 0.82, z: -2.6 },
+      rotY: 0,
+      bottomOffset: 0,
+      heldScale: 0.78,
+      heldOffset: [0, -0.08, 0],
+      ghostSize: [0.18, 0.26, 0.14]
+    });
 
-    // Pilha de livros de estudo no canto esquerdo da mesa
+    // Pilha de livros de estudo portátil no canto esquerdo da mesa
+    const deskBooksGroup = new THREE.Group();
+    deskBooksGroup.position.set(-1.08, 0.82, -2.14);
     const deskBooks = [
-      { y: 0.834, col: 0x1e40af, rot: 0.08 },
-      { y: 0.864, col: 0x217346, rot: -0.05 },
-      { y: 0.892, col: 0xd97706, rot: 0.14 }
+      { y: 0.014, col: 0x1e40af, rot: 0.08 },
+      { y: 0.044, col: 0x217346, rot: -0.05 },
+      { y: 0.072, col: 0xd97706, rot: 0.14 }
     ];
     for (const bk of deskBooks) {
       const bm = new THREE.Mesh(
         new THREE.BoxGeometry(0.24, 0.028, 0.17),
         pbr.makeFabric({ color: bk.col, repeat: [1, 1], roughness: 0.76 })
       );
-      bm.position.set(-1.08, bk.y, -2.14);
+      bm.position.set(0, bk.y, 0);
       bm.rotation.y = bk.rot;
       bm.castShadow = true;
-      g.add(bm);
+      deskBooksGroup.add(bm);
     }
+    g.add(deskBooksGroup);
+    this.registerBedroomInteractable(deskBooksGroup, 'desk_books');
+    this.bedroomPortableSpecs.push({
+      id: 'desk_books',
+      name: 'Livros de Estudo',
+      icon: '📚',
+      category: 'prop',
+      mesh: deskBooksGroup,
+      room: 'bedroom',
+      pos: { x: -1.08, y: 0.82, z: -2.14 },
+      rotY: 0,
+      bottomOffset: 0,
+      heldScale: 0.78,
+      ghostSize: [0.24, 0.1, 0.18]
+    });
 
     // 9) RELÓGIO DE PAREDE 3D FUNCIONAL (HORA REAL DO DISPOSITIVO)
     const clockGroup = new THREE.Group();
@@ -1059,7 +1255,7 @@ export class CozyRoomScene {
     this.clockHands = { hour: hHand, minute: mHand, second: sHand };
 
     // =========================================================================
-    // CAMA PBR + ESTANTE DE TROFÉUS 3D + PÔSTERES 512×640 + PORTA PARA SALA
+    // CAMA PBR INTERATIVA (DORMIR) + ESTANTE DE TROFÉUS 3D + PÔSTERES + PORTA
     // =========================================================================
     const bedGroup = new THREE.Group();
     const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.34, 2.25), woodMat);
@@ -1096,6 +1292,8 @@ export class CozyRoomScene {
     pillow2.position.x = -2.5;
     bedGroup.add(bedFrame, headboard, mattress, duvet, blanket, pillow1, pillow2);
     g.add(bedGroup);
+    this.registerBedroomInteractable(bedGroup, 'bed');
+    this.addBedroomPlaceSurface(duvet);
     this.addBedroomCollider(-3.7, -1.9, -0.65, 1.85);
 
     // ESTANTE DE TROFÉUS 3D + QUADRO DE CERTIFICADO NA PAREDE DIREITA
@@ -1866,6 +2064,12 @@ export class CozyRoomScene {
       this.audio.playClick();
       this.toggleFpsCounter();
     });
+
+    document.getElementById('btn-reset-objects')?.addEventListener('click', () => {
+      this.audio.playClick();
+      this.inventory?.resetAllPositions();
+      document.getElementById('audio-popover')?.classList.add('hidden');
+    });
   }
 
   bindResize() {
@@ -1876,6 +2080,68 @@ export class CozyRoomScene {
       this.camera.updateProjectionMatrix();
       this.renderer?.setSize(w, h, false);
     });
+  }
+
+  getDynamicInteractLabel(id) {
+    if (id === 'fridge_door') {
+      return this.livingKitchen?.fridgeOpen ? 'Geladeira · Fechar Porta' : 'Geladeira · Abrir Porta';
+    }
+    if (id === 'bed') {
+      return this.isNight ? 'Cama · Dormir até Amanhecer' : 'Cama · Tirar Cochilo (Noite)';
+    }
+    if (id && id.startsWith('printed_sheet_')) {
+      const doc = this.printer?.getDoc(id);
+      return doc ? `📄 ${doc.workbookName} (${doc.sheetName}) · Ler` : '📄 Folha Impressa · Ler';
+    }
+    return null;
+  }
+
+  sleepOnBed() {
+    if (this.isSleeping || this.isTransitioningRoom) return;
+    this.isSleeping = true;
+    this.audio.playSleepChime();
+    this.controls.setEnabled(false);
+
+    const fadeEl = document.getElementById('room-fade-overlay');
+    const sleepText = document.getElementById('sleep-overlay-text');
+    if (sleepText) {
+      sleepText.textContent = this.isNight ? '💤 Dormindo até o amanhecer...' : '💤 Descansando até anoitecer...';
+      sleepText.classList.remove('hidden');
+    }
+    fadeEl?.classList.add('visible');
+
+    setTimeout(() => {
+      this.isNight = !this.isNight;
+      if (this.isNight) {
+        this.lampOn = true;
+        this.bedroomLightOn = true;
+        this.syncBedroomSwitches();
+      }
+      const restocked = this.inventory?.restockConsumedFoods() || 0;
+      this.applyLightingAndWeather();
+      this.controls.refreshInteractUi();
+
+      setTimeout(() => {
+        fadeEl?.classList.remove('visible');
+        sleepText?.classList.add('hidden');
+        this.controls.setEnabled(true);
+        this.isSleeping = false;
+
+        if (!this.isNight) {
+          this.showRoomToast(
+            restocked > 0
+              ? `☀️ Bom dia! Você descansou bem e ${restocked} alimento(s) foram reabastecidos na geladeira.`
+              : '☀️ Bom dia! Novo dia aconchegante para estudar Excel.'
+          );
+        } else {
+          this.showRoomToast(
+            restocked > 0
+              ? `🌙 Boa noite! Clima aconchegante e ${restocked} alimento(s) reabastecidos na geladeira.`
+              : '🌙 Boa noite! Hora de estudar no clima aconchegante.'
+          );
+        }
+      }, 480);
+    }, 520);
   }
 
   handleObjectInteract(id) {
@@ -1915,7 +2181,24 @@ export class CozyRoomScene {
       const playing = this.audio.toggleBgm();
       this.audio.playClick();
       this.updateSpeakerLed();
-      this.showRoomToast(playing ? '🔊 Caixa de Som · Música Lofi tocando 🎵' : '🔇 Caixa de Som · Música pausada');
+      const cur = this.audio.getCurrentTrack();
+      this.showRoomToast(
+        playing
+          ? `🔊 Caixa de Som · Tocando "${cur?.name || 'Lo-fi'}" 🎵`
+          : '🔇 Caixa de Som · Música pausada'
+      );
+    } else if (id === 'headphones') {
+      this.audio.playClick();
+      this.showRoomToast('🎧 Fone de ouvido pronto! Toque em ✋ Pegar para mover na bancada.');
+    } else if (id === 'desk_books') {
+      this.audio.playPageFlip();
+      this.showRoomToast('📚 Livros de Excel! Toque em ✋ Pegar para reorganizar onde quiser.');
+    } else if (id === 'bed') {
+      this.sleepOnBed();
+    } else if (id === 'printer') {
+      this.printer?.handlePrinterInteract();
+    } else if (id && id.startsWith('printed_sheet_')) {
+      this.printer?.openSheetReader(id);
     } else if (id === 'door_to_living') {
       this.transitionToRoom('living-kitchen');
     } else if (id === 'door_to_bedroom') {
@@ -1929,9 +2212,25 @@ export class CozyRoomScene {
       this.audio.playClick();
       const msg = this.livingKitchen.cycleTV();
       this.showRoomToast(msg);
-    } else if (id === 'fridge') {
-      this.audio.playFridgeHum();
-      this.showRoomToast('🧊 Geladeira geladinha! Água fresca e lanchinho para continuar os estudos.');
+    } else if (id === 'fridge_door') {
+      const isOpen = this.livingKitchen.toggleFridgeDoor();
+      this.audio.playFridgeDoor(isOpen);
+      this.controls.refreshInteractUi();
+      this.showRoomToast(
+        isOpen
+          ? '🧊 Geladeira aberta! Mire nos alimentos para ✋ Pegar ou Comer/Beber.'
+          : '🧊 Geladeira fechada.'
+      );
+    } else if (id === 'fridge_restock') {
+      const count = this.inventory?.restockConsumedFoods() || 0;
+      this.audio.playStepDone();
+      this.showRoomToast(
+        count > 0
+          ? `🛒 ${count} alimento(s) reabastecidos na geladeira!`
+          : '🛒 A geladeira já está totalmente abastecida!'
+      );
+    } else if (id && id.startsWith('food_')) {
+      this.inventory?.consumeItem(id);
     } else if (id === 'switch_bedroom') {
       this.audio.playLampSwitch();
       this.bedroomLightOn = !this.bedroomLightOn;
@@ -2098,12 +2397,14 @@ export class CozyRoomScene {
       this.lastTime = now;
 
       this.controls.update(dt);
+      this.inventory?.update(dt, !this.isPaused && !this.isTransitioningRoom && !this.isSleeping);
+      this.animateSteam(dt);
 
       if (this.activeRoom === 'bedroom') {
-        this.animateSteam(dt);
         if (!this.ecoMode) this.animateDust(dt);
         if (this.pcFanMesh) this.pcFanMesh.rotation.z -= dt * 5.2;
         this.trophyShelf?.animate(dt);
+        this.printer?.animate(dt);
         this.updateWallClock();
       } else {
         this.livingKitchen?.animate(dt);

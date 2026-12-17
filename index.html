@@ -82,19 +82,34 @@
       </div>
     </header>
 
-    <!-- Fade suave de transição entre cômodos (Quarto <-> Sala & Cozinha) -->
-    <div id="room-fade-overlay" class="room-fade-overlay" aria-hidden="true"></div>
+    <!-- Fade suave de transição entre cômodos & dormir na cama -->
+    <div id="room-fade-overlay" class="room-fade-overlay" aria-hidden="true">
+      <div id="sleep-overlay-text" class="sleep-overlay-text hidden">💤 Descansando...</div>
+    </div>
 
     <!-- Mira discreta no centro -->
     <div id="crosshair" class="crosshair" aria-hidden="true">
       <span class="crosshair-dot"></span>
     </div>
 
-    <!-- Prompt Contextual de Interação ao mirar objeto -->
+    <!-- Prompt Contextual de Interação ao mirar objeto (+ botão Pegar V7) -->
     <div id="interact-prompt" class="interact-prompt hidden">
       <span id="interact-label" class="interact-label">Computador</span>
       <button type="button" id="btn-interact" class="interact-btn">Interagir</button>
+      <button type="button" id="btn-pickup" class="pickup-btn hidden">✋ Pegar</button>
     </div>
+
+    <!-- Barra contextual do item segurado na mão (Colocar / Girar / Usar / Guardar) -->
+    <div id="held-item-bar" class="held-item-bar hidden" role="toolbar" aria-label="Ações do item na mão">
+      <span id="held-item-name" class="held-item-name">📦 Item</span>
+      <button type="button" id="btn-place-item" class="held-btn primary">⬇ Colocar</button>
+      <button type="button" id="btn-rotate-item" class="held-btn">↻ 45°</button>
+      <button type="button" id="btn-use-item" class="held-btn accent hidden">🍴 Comer</button>
+      <button type="button" id="btn-deselect-item" class="held-btn ghost" title="Guardar na hotbar">✕</button>
+    </div>
+
+    <!-- Hotbar Compacta de 5 Slots (Inventário V7) -->
+    <div id="hotbar" class="hotbar" role="toolbar" aria-label="Inventário rápido"></div>
 
     <!-- Toast aconchegante (café / ciclo dia-noite / dicas) -->
     <div id="room-toast" class="room-toast hidden" role="status" aria-live="polite"></div>
@@ -390,7 +405,8 @@
         <div class="pp-bar-actions">
           <button type="button" id="btn-pp-portrait" class="excel-secondary-btn">Retrato</button>
           <button type="button" id="btn-pp-landscape" class="excel-secondary-btn">Paisagem</button>
-          <button type="button" id="btn-pp-close" class="excel-primary-btn">Voltar à Planilha</button>
+          <button type="button" id="btn-print-to-3d" class="excel-primary-btn pp-3d-btn">🖨️ Imprimir na Impressora 3D</button>
+          <button type="button" id="btn-pp-close" class="excel-secondary-btn">Voltar à Planilha</button>
         </div>
       </div>
       <div class="print-preview-stage">
@@ -635,11 +651,16 @@
   <!-- ======================================================================
        MODAIS COMPARTILHADOS (CADERNO DE ATALHOS, BLOQUINHO E ÁUDIO)
        ====================================================================== -->
-  <!-- Popover de Áudio (Música + Chuva + Efeitos) -->
-  <div id="audio-popover" class="audio-popover hidden" role="dialog" aria-label="Controles de música, chuva e áudio">
-    <div class="popover-title">Áudio & Atmosfera Cozy</div>
+  <!-- Popover de Áudio (Playlist MP3 IndexedDB + Chuva + Efeitos + Reset Casa) -->
+  <div id="audio-popover" class="audio-popover hidden" role="dialog" aria-label="Controles de música, playlist MP3 e áudio">
+    <div class="popover-title">🎵 Áudio, Playlist MP3 & Casa</div>
+    <div class="audio-player-bar">
+      <button type="button" id="btn-bgm-prev" class="audio-step-btn" title="Música anterior" aria-label="Música anterior">⏮</button>
+      <button type="button" id="btn-bgm-toggle" class="excel-primary-btn">▶ Tocar</button>
+      <button type="button" id="btn-bgm-next" class="audio-step-btn" title="Próxima música" aria-label="Próxima música">⏭</button>
+    </div>
     <div class="audio-row">
-      <button type="button" id="btn-bgm-toggle" class="excel-primary-btn">Ligar Música</button>
+      <span id="bgm-track-name" class="audio-track-name">desk_by_the_window.mp3</span>
       <button type="button" id="btn-sfx-toggle" class="excel-secondary-btn">Efeitos: ON</button>
     </div>
     <label class="audio-vol-label" for="bgm-volume-slider">
@@ -649,6 +670,13 @@
     <input type="range" id="bgm-volume-slider" min="0" max="100" step="5" value="35" />
 
     <div class="audio-divider"></div>
+    <div class="audio-file-row">
+      <button type="button" id="btn-pick-audio" class="audio-pick-btn">➕ Importar MP3 do Dispositivo (salvo offline)</button>
+      <input type="file" id="audio-file-input" accept="audio/*" multiple class="hidden" />
+      <div id="audio-playlist" class="audio-playlist" aria-label="Playlist de músicas"></div>
+    </div>
+
+    <div class="audio-divider"></div>
     <div class="audio-rain-row">
       <button type="button" id="btn-rain-audio" class="excel-secondary-btn" aria-pressed="false">🌧️ Chuva: OFF</button>
       <span id="rain-volume-pct" class="audio-mini-pct">35%</span>
@@ -656,11 +684,7 @@
     <input type="range" id="rain-volume-slider" min="0" max="100" step="5" value="35" aria-label="Volume da chuva" />
 
     <div class="audio-divider"></div>
-    <div class="audio-file-row">
-      <button type="button" id="btn-pick-audio" class="audio-pick-btn">📂 Trocar faixa (MP3 local)</button>
-      <input type="file" id="audio-file-input" accept="audio/*" class="hidden" />
-      <span id="bgm-track-name" class="audio-track-name">desk_by_the_window.mp3</span>
-    </div>
+    <button type="button" id="btn-reset-objects" class="audio-pick-btn">↺ Resetar Posições dos Objetos da Casa</button>
   </div>
 
   <!-- Popover do Timer Pomodoro -->
@@ -776,6 +800,26 @@
             <span class="cert-seal">★ Excel Cozy Certified</span>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Leitor de Folha Impressa 3D (V7) -->
+  <div id="printed-sheet-modal" class="cozy-modal hidden" role="dialog" aria-modal="true" aria-labelledby="printed-sheet-title">
+    <div class="cozy-modal-backdrop" data-close-overlay="printed-sheet-modal"></div>
+    <div class="printed-reader-sheet">
+      <div class="printed-reader-header">
+        <div>
+          <h2 id="printed-sheet-title">📄 Folha Impressa</h2>
+          <span id="printed-sheet-meta" class="printed-reader-meta">Impresso na Impressora 3D</span>
+        </div>
+        <div class="printed-reader-actions">
+          <button type="button" id="btn-discard-sheet" class="danger-text-btn">🗑️ Descartar Folha</button>
+          <button type="button" class="cozy-close-btn" data-close-overlay="printed-sheet-modal" aria-label="Fechar folha">×</button>
+        </div>
+      </div>
+      <div class="printed-reader-stage">
+        <div id="printed-sheet-paper" class="print-paper is-landscape"></div>
       </div>
     </div>
   </div>
